@@ -45,6 +45,9 @@
     (written "DTSTART" (plain-date-time->zoned-date-time (make-plain-date-time 2026 1 2 3 4 5) berlin)))
   (check-equal? "DTSTART:20260102T030405Z\r\n"
     (written "DTSTART" (instant->zoned-date-time (iso8601->instant "2026-01-02T03:04:05Z") utc)))
+  (check-equal? "DTSTART:20260102T030405Z\r\n"
+    (written "DTSTART" (instant->zoned-date-time (iso8601->instant "2026-01-02T03:04:05Z")
+                         (posix-time-zone "CET-1CEST,M3.5.0,M10.5.0/3"))))
   (check-equal? "EXDATE;VALUE=DATE:20260102,20260103\r\n"
     (written "EXDATE" (list (make-plain-date 2026 1 2) (make-plain-date 2026 1 3))))
   (check-equal? "TRIGGER;VALUE=DATE-TIME:20260102T030405Z\r\n" (written "TRIGGER" (iso8601->instant "2026-01-02T03:04:05Z")))

@@ -52,8 +52,6 @@
       [("UTC-OFFSET") 'utc-offset]
       [else #f]))
 
-  ;; A decoder returns #f for text its type cannot read.
-
   ;; The limit keeps a hostile run of digits from building a bignum in
   ;; quadratic time.
   (define (digits s start end)
@@ -339,6 +337,8 @@
                           (let ([d (parse-weekday text)]) (and d (fx= (car d) 0) (cdr d))))]
                        [else (loop (cdr parts) (cons key seen) fields (cons (cons key text) other))])))))])))
 
+  ;; #f means the text is not of the type, so FALSE is the symbol false until
+  ;; decode-value.
   (define (decode-one type text)
     (case type
       [(text) (car (parse-text text #f))]
@@ -603,9 +603,14 @@
         params
         (append params (list (list name value)))))
 
+  ;; A reader can resolve only a name the database has, so a zone of another
+  ;; name, such as a POSIX TZ string, is written as UTC.
   (define (utc-name? name)
     (or (not name) (member name '("UTC" "Etc/UTC"))
-        (memv (string-ref name 0) '(#\+ #\-))))
+        (memv (string-ref name 0) '(#\+ #\-))
+        (guard (c [(or (datetime-error? c) (i/o-error? c)) #t])
+          (time-zone name)
+          #f)))
 
   ;; A zoned date-time becomes UTC or a local time with its zone's TZID, the
   ;; two forms section 3.3.5 allows.
