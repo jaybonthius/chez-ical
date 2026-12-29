@@ -324,7 +324,7 @@ def classify(name, case, theirs, ours):
             return "emacs: loses instances below DAILY in a zone, which section 3.3.10 limits only by BY parts"
         if freq == "WEEKLY" and "BYMONTH" in parts:
             return "emacs: loses the instance of a week that BYMONTH keeps"
-        if theirs == ours[1: len(theirs) + 1]:
+        if theirs[: len(ours) - 1] == ours[1:]:
             return "emacs: leaves out DTSTART, which section 3.8.5.3 makes the first instance"
         if "BYSETPOS" in parts and "BYMONTHDAY" in parts:
             return "emacs: BYSETPOS not applied to the whole set of one interval"
