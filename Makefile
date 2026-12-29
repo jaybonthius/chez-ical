@@ -41,6 +41,7 @@ SEED ?= 1
 
 differential: build
 	mkdir -p build/differential
+	$(CAP) $(PYTHON) tests/differential/test_classify.py
 	$(CAP) $(PYTHON) tests/differential/run.py --scheme '$(SCHEME)' --libdirs '$(LIBDIRS)' \
 	  --emacs '$(EMACS)' --emacs-lisp '$(EMACS_LISP)' --libical '$(LIBICAL)' --libical-python '$(LIBICAL_PYTHON)' \
 	  --cases $(CASES) --seed $(SEED) --work build/differential

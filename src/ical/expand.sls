@@ -283,18 +283,6 @@
         (cons (rdate-stream)
           (apply append (map rule-parts (if (null? rules) '(#f) rules)))))))
 
-  (define (period-spec zones period tzid start)
-    (let ([end (ical-period-end period)])
-      (if (span? end)
-          (nominal-spec (fx+ (fx* 7 (span-weeks end)) (span-days end))
-            (fx+ (fx* 3600 (span-hours end)) (fx+ (fx* 60 (span-minutes end)) (span-seconds end))))
-          (let ([end (value-point zones end tzid)])
-            (exact-spec
-              (fxmax 0 (if (eq? (point-kind start) 'zoned)
-                           (fx- (point-id start end) (point-id start start))
-                           (fx- (point-wall end) (point-wall start))))
-              #f)))))
-
   (define (recurring? component)
     (exists (lambda (p) (and (member (ical-property-name p) '("RRULE" "RDATE" "EXDATE")) #t))
       (ical-component-properties component)))

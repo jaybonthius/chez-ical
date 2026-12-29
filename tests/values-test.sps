@@ -103,3 +103,8 @@
       ("X-A=1;X-B" . "1") ("X-A" . "\x0;")))
   (check-equal? '(("X-A" . "1,2"))
     (ical-recur-other (make-ical-recur '((frequency . daily) (other ("X-A" . "1,2")))))))
+
+(test "spaces around a rule part's name are not part of it"
+  (check-equal? (ical-recur [frequency 'weekly] [count 3] [by-day '((0 . 2))])
+    (value "RRULE:FREQ=WEEKLY; COUNT=3;\tBYDAY =TU; "))
+  (check-equal? '() (ical-problems (event "RRULE:FREQ=WEEKLY; COUNT=3"))))

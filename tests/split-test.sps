@@ -161,6 +161,18 @@
     (let-values ([(before after) (split cal (make-plain-date-time 2026 3 29 2 0))])
       (check-equal? (sorted (described cal)) (sorted (append (described before) (described after)))))))
 
+(test "a split rebuilds lists that mix wall times, UTC times and dates"
+  (check-split (series "RRULE:FREQ=WEEKLY;COUNT=8"
+                 "EXDATE;TZID=Europe/Berlin:20260112T100000,20260119T090000Z,20260126,20260216T100000"))
+  (check-split (series "RRULE:FREQ=WEEKLY;COUNT=4"
+                 "RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20260107T120000/20260107T130000Z,20260121T100000Z/20260121T120000,20260204T120000/PT2H")))
+
+(test "a split keeps rule parts and parameters whose names are not tokens"
+  (check-split (series "RRULE:FREQ=WEEKLY;COUNT=4;X_A=1;MY PART=2"))
+  (check-split
+    (calendar "BEGIN:VEVENT" "UID;X_A=1:s" "SUMMARY:s" "DTSTART;X_A=1:20260105T100000Z" "DTEND;X_A=1:20260105T110000Z"
+      "RRULE;X_A=1:FREQ=WEEKLY;COUNT=4" "EXDATE;X_A=1:20260112T100000Z,20260119T100000Z" "END:VEVENT")))
+
 (test "what is no instance raises"
   (check-raises assertion-violation? (split (series "RRULE:FREQ=WEEKLY") (at 2026 1 6 10)))
   (check-raises assertion-violation? (split (series "RRULE:FREQ=WEEKLY") (make-plain-date 2026 1 12)))

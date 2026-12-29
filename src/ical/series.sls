@@ -4,7 +4,7 @@
     make-point point? point-kind point-wall point-zone point-tzid point-seconds point-id point-series-wall
     property-point value-point point-value point-time
     component-all component-start
-    component-end-spec end-spec-exact? end-spec-days end-spec-seconds nominal-spec exact-spec
+    component-end-spec period-spec end-spec-exact? end-spec-days end-spec-seconds nominal-spec exact-spec
     instance-end rule-values rule-walls spec-reach utc-zone exclusions excluded?
     this-and-future? check-calendar-scale)
   (import (chezscheme) (datetime) (ical data) (ical values) (ical civil) (ical rule) (ical zone))
@@ -157,6 +157,18 @@
             [else
              (in-zone (point-zone start)
                (fx+ (if (fx= days 0) seconds (point-seconds end viewer)) (end-spec-seconds spec)))]))))
+
+  (define (period-spec zones period tzid start)
+    (let ([end (ical-period-end period)])
+      (if (span? end)
+          (nominal-spec (fx+ (fx* 7 (span-weeks end)) (span-days end))
+            (fx+ (fx* 3600 (span-hours end)) (fx+ (fx* 60 (span-minutes end)) (span-seconds end))))
+          (let ([end (value-point zones end tzid)])
+            (exact-spec
+              (fxmax 0 (if (eq? (point-kind start) 'zoned)
+                           (fx- (point-id start end) (point-id start start))
+                           (fx- (point-wall end) (point-wall start))))
+              #f)))))
 
   ;; An upper bound, so that no instance reaching into a span is skipped.
   (define (spec-reach spec)

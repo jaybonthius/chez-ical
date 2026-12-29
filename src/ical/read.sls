@@ -52,9 +52,6 @@
                         (or (char=? (string-ref s i) #\xFFFD) (scan (fx+ i 1))))))
             (bytevector=? (string->utf8 s) bytes)))))
 
-  (define (name-char? c)
-    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-) (char=? c #\_)))
-
   ;; RFC 6868.
   (define (unescape-param s)
     (if (not (let scan ([i 0]) (and (fx< i (string-length s)) (or (char=? (string-ref s i) #\^) (scan (fx+ i 1))))))

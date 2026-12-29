@@ -169,7 +169,28 @@
               (cond
                 [(null? kept) '()]
                 [(= (length kept) (length value)) (list p)]
-                [else (list (revalue p kept))])))))
+                [else (rebuilt p kept)])))))
+    ;; Reading accepts a list that mixes kinds of time, but under a TZID they
+    ;; cannot be written as one (section 3.2.19). A wall time cannot say the
+    ;; second of two equal local times, so UTC times are not turned into them.
+    (define (rebuilt p items)
+      (let ([tzid (property-param (ical-property-params p) "TZID")])
+        (if tzid
+            (let*-values ([(items) (map (lambda (v) (if (ical-period? v) (one-kind v tzid) v)) items)]
+                          [(walls others)
+                           (partition (lambda (v) (plain-date-time? (if (ical-period? v) (ical-period-start v) v)))
+                             items)]
+                          [(dates instants) (partition plain-date? others)])
+              (map (lambda (group) (revalue p group)) (filter pair? (list walls instants dates))))
+            (list (revalue p items)))))
+    ;; A period from a wall time to a UTC one, or back, as start and length.
+    (define (one-kind period tzid)
+      (let ([start (ical-period-start period)] [end (ical-period-end period)])
+        (if (or (span? end) (eq? (plain-date-time? start) (plain-date-time? end)))
+            period
+            (make-ical-period start
+              (length->span
+                (end-spec-seconds (period-spec zones period tzid (value-point zones start tzid))))))))
     (define end-name (if (string=? (ical-component-name master) "VTODO") "DUE" "DTEND"))
     (define (start-property p wall)
       (revalue p (point-value start wall)))

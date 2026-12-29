@@ -1,6 +1,6 @@
 #!chezscheme
 (library (ical values)
-  (export decode-value encode-value property-param weekday-names token?
+  (export decode-value encode-value property-param weekday-names token? name-char?
     make-ical-component make-ical-property make-ical-period make-ical-time make-ical-recur)
   (import (chezscheme) (except (datetime) parse-date-time format-date-time) (ical data) (ical civil))
 
@@ -13,6 +13,19 @@
                (let ([c (string-ref s i)])
                  (and (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-))
                       (loop (fx+ i 1))))))))
+
+  (define (name-char? c)
+    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-) (char=? c #\_)))
+
+  (define (trim-blanks s)
+    (let ([blank? (lambda (i) (memv (string-ref s i) '(#\space #\tab)))])
+      (let left ([start 0])
+        (if (and (fx< start (string-length s)) (blank? start))
+            (left (fx+ start 1))
+            (let right ([end (string-length s)])
+              (if (and (fx> end start) (blank? (fx- end 1)))
+                  (right (fx- end 1))
+                  (substring s start end)))))))
 
   (define (property-param params name)
     (let ([p (assoc name params)])
@@ -288,7 +301,7 @@
                 (field 'by-second '()) (field 'by-minute '()) (field 'by-hour '()) (field 'by-day '())
                 (field 'by-month-day '()) (field 'by-year-day '()) (field 'by-week-number '())
                 (field 'by-month '()) (field 'by-set-position '()) (field 'week-start 1) (reverse other))]))]
-        [(string=? (car parts) "") (loop (cdr parts) fields other)]
+        [(string=? (trim-blanks (car parts)) "") (loop (cdr parts) fields other)]
         [else
          (let* ([part (car parts)]
                 [equals (let scan ([i 0])
@@ -298,7 +311,7 @@
                         [else (scan (fx+ i 1))]))])
            (if (not equals)
                "a rule part without ="
-               (let* ([key (string-upcase (substring part 0 equals))]
+               (let* ([key (string-upcase (trim-blanks (substring part 0 equals)))]
                       [text (substring part (fx+ equals 1) (string-length part))])
                  (define (keep name value)
                    (if value
@@ -390,6 +403,13 @@
         ((fx= i (string-length s)))
       (when (control? (string-ref s i))
         (assertion-violationf who "~s holds a control character" s))))
+
+  ;; Reading keeps a rule part it does not know whatever its name, so only
+  ;; what would change the line is refused.
+  (define (check-part who s separators)
+    (check-line who s)
+    (when (exists (lambda (c) (memv c separators)) (string->list s))
+      (assertion-violationf who "~s would start another rule part" s)))
 
   (define (escape-text who s)
     (let-values ([(port extract) (open-string-output-port)])
@@ -521,12 +541,9 @@
       (unless (eqv? (ical-recur-week-start r) 1)
         (part! "WKST" (vector-ref weekday-names (fx- (ical-recur-week-start r) 1))))
       (for-each (lambda (p)
-                  (let ([key (car p)] [text (cdr p)])
-                    (unless (token? key) (assertion-violationf who "~s is not the name of a rule part" key))
-                    (check-line who text)
-                    (when (memv #\; (string->list text))
-                      (assertion-violationf who "~s holds a ;, which would start another part" text))
-                    (part! key text)))
+                  (check-part who (car p) '(#\; #\=))
+                  (check-part who (cdr p) '(#\;))
+                  (part! (car p) (cdr p)))
         (ical-recur-other r))
       (join (reverse parts) #\;)))
 
@@ -587,10 +604,15 @@
 
   (define (type-name type) (string-upcase (symbol->string type)))
 
+  ;; Parameter names are those reading accepts, so that a property can be
+  ;; rebuilt with the parameters it was read with.
+  (define (param-name? s)
+    (and (fx> (string-length s) 0) (for-all name-char? (string->list s))))
+
   (define (check-params who params)
     (unless (and (list? params)
                  (for-all (lambda (p)
-                            (and (pair? p) (list? p) (string? (car p)) (token? (car p))
+                            (and (pair? p) (list? p) (string? (car p)) (param-name? (car p))
                                  (for-all string? (cdr p))))
                    params))
       (assertion-violationf who "~s is not a list of (name value ...) parameters" params))
