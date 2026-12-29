@@ -202,6 +202,16 @@
           (let ([middle (fxquotient (fx+ low high) 2)])
             (if (fx> (chunk-ref c middle) wall) (loop low middle) (loop (fx+ middle 1) high))))))
 
+  ;; The year of DTSTART's interval. With BYWEEKNO it is the week year, which
+  ;; around New Year is not the calendar year of the date.
+  (define (interval-year rule day)
+    (let-values ([(year month monthday) (civil-from-days day)])
+      (cond
+        [(null? (ical-recur-by-week-number rule)) year]
+        [(fx< day (first-week year (ical-recur-week-start rule))) (fx- year 1)]
+        [(fx>= day (first-week (fx+ year 1) (ical-recur-week-start rule))) (fx+ year 1)]
+        [else year])))
+
   ;; For DAILY and above: a procedure from a period number to that period's
   ;; first possible day and a thunk for its chunk, or #f past year 9999.
   (define (period-source rule start date?)
@@ -224,7 +234,7 @@
       (case (ical-recur-frequency rule)
         [(yearly)
          (lambda (k)
-           (let ([y (fx+ year (fx* k interval))])
+           (let ([y (fx+ (interval-year rule start-day) (fx* k interval))])
              (if (fx> y 9999)
                  (values #f #f)
                  ;; Week 1 may begin in the year before.
@@ -339,7 +349,7 @@
       (let ([interval (ical-recur-interval rule)])
         (fxmax 0
           (fx- (case (ical-recur-frequency rule)
-                 [(yearly) (fxdiv (fx- to-year year) interval)]
+                 [(yearly) (fxdiv (fx- (interval-year rule day) (interval-year rule start-day)) interval)]
                  [(monthly) (fxdiv (fx+ (fx* 12 (fx- to-year year)) (fx- to-month month)) interval)]
                  [(weekly) (fxdiv (fxdiv (fx- day start-day) 7) interval)]
                  [(daily) (fxdiv (fx- day start-day) interval)]

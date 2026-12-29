@@ -163,6 +163,15 @@
     (starts (event "DTSTART;VALUE=DATE:19970130" "RRULE:FREQ=MONTHLY;BYSETPOS=2")
       (from 1997 1 1) (from 9999 12 31) utc)))
 
+(test "a week number's interval starts at the week year of DTSTART"
+  ;; 30 December 2024 is the Monday of week 1 of 2025.
+  (check-equal? '("2024-12-30" "2027-01-04" "2029-01-01")
+    (starts (event "DTSTART;VALUE=DATE:20241230" "RRULE:FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=MO;COUNT=3")
+      (from 2020 1 1) (from 2040 1 1) utc))
+  (check-equal? '("2029-01-01" "2029-12-31")
+    (starts (event "DTSTART;VALUE=DATE:20241230" "RRULE:FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO")
+      (from 2028 12 31) (from 2030 1 1) utc)))
+
 (test "a sub-daily rule with a date start is not applied"
   (check-equal? '("2026-01-05")
     (starts (event "DTSTART;VALUE=DATE:20260105" "RRULE:FREQ=HOURLY") (from 2026 1 1) (from 2026 2 1) utc)))

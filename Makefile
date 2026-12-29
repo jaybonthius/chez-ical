@@ -34,13 +34,15 @@ PYTHON ?= python3
 EMACS ?= emacs
 EMACS_LISP ?=
 LIBICAL ?= libical.so.3
+# A Python that can load LIBICAL; it needs nothing else.
+LIBICAL_PYTHON ?= /usr/bin/python3
 CASES ?= 4000
 SEED ?= 1
 
 differential: build
 	mkdir -p build/differential
 	$(CAP) $(PYTHON) tests/differential/run.py --scheme '$(SCHEME)' --libdirs '$(LIBDIRS)' \
-	  --emacs '$(EMACS)' --emacs-lisp '$(EMACS_LISP)' --libical '$(LIBICAL)' \
+	  --emacs '$(EMACS)' --emacs-lisp '$(EMACS_LISP)' --libical '$(LIBICAL)' --libical-python '$(LIBICAL_PYTHON)' \
 	  --cases $(CASES) --seed $(SEED) --work build/differential
 
 bench: build
