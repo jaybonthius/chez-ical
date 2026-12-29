@@ -175,6 +175,13 @@ def make_case(rng):
     if not first:
         return None
     start = first[0]
+    # dateutil's first week of a BYSETPOS rule begins at DTSTART, so an
+    # instance found from the seed need not be one found from itself.
+    try:
+        if limited(0.3, lambda: dateutil_instances(rule_text(parts), start, limit_date, 1)) != [start]:
+            return None
+    except TooSlow:
+        return None
     zone = rng.choice(ZONES) if kind == "zoned" else None
     limit = LIMIT
     end = rng.random()
@@ -228,7 +235,9 @@ def ask_dateutil(case):
             start = start.replace(tzinfo=ZoneInfo(case.zone))
         elif case.kind == "date" and "UNTIL=" in rule:
             rule = rule + "T235959"
-        found = limited(2, lambda: dateutil_instances(rule, start, window(case)[1].date(), case.limit))
+        # More than the limit, as two local times in a gap name one instant.
+        wanted = case.limit * 2 if case.kind == "zoned" else case.limit
+        found = limited(2, lambda: dateutil_instances(rule, start, window(case)[1].date(), wanted))
     except Exception as e:  # dateutil raises many kinds
         return f"error: {type(e).__name__}: {e}"
     if case.kind == "date":
