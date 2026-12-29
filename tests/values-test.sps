@@ -12,6 +12,7 @@
 (test "date, date-time, UTC, floating and zoned"
   (check-equal? (make-plain-date 1997 7 14) (value "DTSTART;VALUE=DATE:19970714"))
   (check-equal? (make-plain-date 1997 7 14) (value "DTSTART:19970714"))
+  (check-equal? (make-plain-date-time 1997 7 14 13 30 0) (value "DTSTART;VALUE=DATE:19970714T133000"))
   (check-equal? (make-plain-date-time 1997 7 14 13 30 0) (value "DTSTART:19970714T133000"))
   (check-equal? (make-plain-date-time 1997 7 14 13 30 0) (value "DTSTART;TZID=America/New_York:19970714T133000"))
   (check-equal? (iso8601->instant "1997-07-14T17:30:00Z") (value "DTSTART:19970714T173000Z"))
