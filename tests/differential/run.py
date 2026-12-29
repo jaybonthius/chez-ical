@@ -342,7 +342,7 @@ def compare_rules(options, library, report):
     others["libical"] = libical
     emacs = None
     if options.emacs_lisp:
-        emacs = Helper(["timeout", "3600", options.emacs, "-Q", "--batch", "-L", options.emacs_lisp,
+        emacs = Helper([options.emacs, "-Q", "--batch", "-L", options.emacs_lisp,
                         "-l", os.path.join(HERE, "answer.el")])
         others["emacs"] = emacs
     cases = []
