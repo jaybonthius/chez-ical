@@ -24,10 +24,12 @@
       (zoned-date-time-day t) (zoned-date-time-hour t) (zoned-date-time-minute t))))
 
 ;; A query near a clock change must give what a wider query gives there.
+;; The changes are past ones: zone data releases disagree about the future,
+;; and in some a zone here stops changing.
 (define (check-windows zone-name series-zone? rules lengths trials)
   (define zone (time-zone zone-name))
   (do ([i 0 (+ i 1)]) ((= i trials))
-    (let* ([after (make-instant (+ (instant-seconds (iso8601->instant "2025-01-01T00:00:00Z")) (random 63000000)) 0)]
+    (let* ([after (make-instant (+ (instant-seconds (iso8601->instant "2023-01-01T00:00:00Z")) (random 63000000)) 0)]
            [change (instant-seconds (time-zone-next-transition zone after))]
            [rule (random-element rules)]
            [duration (random-element lengths)]
