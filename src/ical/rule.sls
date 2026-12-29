@@ -1,8 +1,4 @@
 #!chezscheme
-;; The instances of a recurrence rule in wall seconds, one FREQ period (or,
-;; below DAILY, one day) at a time. A period is found by arithmetic from the
-;; start, and its instances are the days times the times of day, so none
-;; are built before they are asked for.
 (library (ical rule)
   (export rule-stream)
   (import (chezscheme) (only (datetime) days-in-month) (ical data) (ical civil))
@@ -20,26 +16,22 @@
     (let loop ([i (fx- count 1)] [out '()])
       (if (fx< i 0) out (loop (fx- i 1) (cons (fx+ first i) out)))))
 
-  ;; A positive ordinal counts from the start of length items and a negative
-  ;; one from the end; returns an index from 0, or #f when out of range.
-  (define (ordinal->index n length)
-    (let ([i (if (fx> n 0) (fx- n 1) (fx+ length n))])
-      (and (fx< -1 i length) i)))
+  (define (ordinal->index n size)
+    (let ([i (if (fx> n 0) (fx- n 1) (fx+ size n))])
+      (and (fx< -1 i size) i)))
 
-  (define (resolve-days ordinals first length)
+  (define (resolve-days ordinals first size)
     (fold-left (lambda (out n)
-                 (let ([i (ordinal->index n length)])
+                 (let ([i (ordinal->index n size)])
                    (if i (cons (fx+ first i) out) out)))
       '() ordinals))
 
-  ;; The days of by-day among the length days from first, numbered ones
-  ;; counting within that run.
-  (define (weekdays-in by-day first length)
+  (define (weekdays-in by-day first size)
     (fold-left
       (lambda (out entry)
         (let* ([n (car entry)]
                [start (fxmod (fx- (cdr entry) (weekday-from-days first)) 7)]
-               [count (if (fx< start length) (fx+ (fxquotient (fx- (fx- length 1) start) 7) 1) 0)]
+               [count (if (fx< start size) (fx+ (fxquotient (fx- (fx- size 1) start) 7) 1) 0)]
                [start (fx+ first start)])
           (cond
             [(fx= n 0)
@@ -49,7 +41,7 @@
             [else out])))
       '() by-day))
 
-  (define (matches-weekday? by-day day first length)
+  (define (matches-weekday? by-day day first size)
     (let ([weekday (weekday-from-days day)])
       (exists (lambda (entry)
                 (and (fx= (cdr entry) weekday)
@@ -57,15 +49,12 @@
                        (cond
                          [(fx= n 0) #t]
                          [(fx> n 0) (fx= (fxquotient (fx- day first) 7) (fx- n 1))]
-                         [else (fx= (fxquotient (fx- (fx+ first (fx- length 1)) day) 7) (fx- -1 n))]))))
+                         [else (fx= (fxquotient (fx- (fx+ first (fx- size 1)) day) 7) (fx- -1 n))]))))
         by-day)))
 
-  (define (matches-ordinal? ordinals value length)
-    (or (memv value ordinals) (memv (fx- value (fx+ length 1)) ordinals)))
+  (define (matches-ordinal? ordinals value size)
+    (or (memv value ordinals) (memv (fx- value (fx+ size 1)) ordinals)))
 
-  ;; BYMONTH, BYYEARDAY, BYMONTHDAY and BYDAY as limits on one day. A
-  ;; numbered BYDAY counts within the month when month-numbered? is true,
-  ;; else within the year.
   (define (day-matches? rule day month-numbered?)
     (let-values ([(year month monthday) (civil-from-days day)])
       (and (or (null? (ical-recur-by-month rule)) (memv month (ical-recur-by-month rule)))
@@ -99,7 +88,7 @@
       (define (months) (if (null? by-month) '(1 2 3 4 5 6 7 8 9 10 11 12) by-month))
       (define (each-month proc)
         (fold-left (lambda (out month)
-                     (let-values ([(first length) (month-days month)]) (append (proc first length) out)))
+                     (let-values ([(first size) (month-days month)]) (append (proc first size) out)))
           '() (months)))
       (cond
         [(pair? (ical-recur-by-week-number rule))
@@ -119,10 +108,10 @@
              (cond
                [(pair? by-year-day) (resolve-days by-year-day january (days-in-year year))]
                [(pair? by-month-day)
-                (each-month (lambda (first length) (resolve-days by-month-day first length)))]
+                (each-month (lambda (first size) (resolve-days by-month-day first size)))]
                [(pair? by-day)
                 (if (pair? by-month)
-                    (each-month (lambda (first length) (weekdays-in by-day first length)))
+                    (each-month (lambda (first size) (weekdays-in by-day first size)))
                     (weekdays-in by-day january (days-in-year year)))]
                [else
                 (fold-left (lambda (out month)
@@ -133,18 +122,18 @@
 
   (define (monthly-days rule year month start-day)
     (let ([first (days-from-civil year month 1)]
-          [length (days-in-month year month)]
+          [size (days-in-month year month)]
           [by-month-day (ical-recur-by-month-day rule)]
           [by-day (ical-recur-by-day rule)])
       (cond
         [(and (pair? (ical-recur-by-month rule)) (not (memv month (ical-recur-by-month rule)))) '()]
         [(pair? by-month-day)
-         (filter (lambda (day) (or (null? by-day) (matches-weekday? by-day day first length)))
-           (resolve-days by-month-day first length))]
-        [(pair? by-day) (weekdays-in by-day first length)]
+         (filter (lambda (day) (or (null? by-day) (matches-weekday? by-day day first size)))
+           (resolve-days by-month-day first size))]
+        [(pair? by-day) (weekdays-in by-day first size)]
         [else
          (let-values ([(y m monthday) (civil-from-days start-day)])
-           (if (fx<= monthday length) (list (fx+ first (fx- monthday 1))) '()))])))
+           (if (fx<= monthday size) (list (fx+ first (fx- monthday 1))) '()))])))
 
   (define (weekly-days rule week start-day)
     (let ([weekdays (if (null? (ical-recur-by-day rule))
@@ -156,7 +145,6 @@
                          (let-values ([(y m d) (civil-from-days day)]) (memv m (ical-recur-by-month rule))))))
         (days-from week 7))))
 
-  ;; The sorted indices of BYSETPOS among count instances.
   (define (positions by-set-position count)
     (sorted-unique
       (fold-left (lambda (out n)
@@ -178,7 +166,6 @@
   ;; A leap second is read as 59.
   (define (clamp-seconds seconds) (map (lambda (s) (fxmin s 59)) seconds))
 
-  ;; A chunk is days times times of day, less what BYSETPOS drops.
   (define-record-type chunk
     (sealed #t)
     (fields days times selection))
@@ -194,7 +181,6 @@
       (fx+ (fx* 86400 (vector-ref (chunk-days c) (fxquotient j n)))
            (vector-ref (chunk-times c) (fxremainder j n)))))
 
-  ;; The first index whose instance is after wall.
   (define (chunk-after c wall)
     (let loop ([low 0] [high (chunk-count c)])
       (if (fx= low high)
@@ -212,8 +198,6 @@
         [(fx>= day (first-week (fx+ year 1) (ical-recur-week-start rule))) (fx+ year 1)]
         [else year])))
 
-  ;; For DAILY and above: a procedure from a period number to that period's
-  ;; first possible day and a thunk for its chunk, or #f past year 9999.
   (define (period-source rule start date?)
     (let*-values ([(start-day) (fxdiv start 86400)]
                   [(clock) (fxmod start 86400)]
@@ -262,8 +246,6 @@
                  (values #f #f)
                  (values day (lambda () (chunk (if (day-matches? rule day #t) (list day) '())))))))])))
 
-  ;; Below DAILY a chunk is one day: the periods of the day that the interval
-  ;; reaches and the BY parts allow, each expanded to the same offsets.
   (define (day-source rule start)
     (let*-values ([(frequency) (ical-recur-frequency rule)]
                   [(interval) (ical-recur-interval rule)]
@@ -339,8 +321,6 @@
                   (let ([t (if (day-matches? rule day #t) (times day) '#())])
                     (make-chunk (if (fx= (vector-length t) 0) '#() (vector day)) t #f)))))))))
 
-  ;; The period from which a rule without COUNT is walked: the one before
-  ;; wall's.
   (define (period-near rule start wall)
     (let*-values ([(start-day) (fxdiv start 86400)]
                   [(day) (fxdiv wall 86400)]
@@ -356,16 +336,13 @@
                  [else (fx- day start-day)])
             1)))))
 
-  ;; A procedure that returns the instances from low up to but not high, in
-  ;; order, then #f. Start, the first instance whether the rule produces it
-  ;; or not, is in wall seconds, as are low, high and until, the last wall
-  ;; time an instance may have, or #f.
+  ;; Start, low, high and until, the last wall time an instance may have, are
+  ;; wall seconds.
   (define (rule-stream rule start date? low high until)
     (let* ([source (if (memq (ical-recur-frequency rule) '(secondly minutely hourly))
                        (day-source rule start)
                        (period-source rule start date?))]
            [end (fxmin (fx* 86400 (fx+ last-day 1)) high (if until (fx+ until 1) (greatest-fixnum)))]
-           ;; How many instances COUNT still allows after those walked.
            [remaining (if (ical-recur-count rule) (fx- (ical-recur-count rule) 1) (greatest-fixnum))]
            [k (if (ical-recur-count rule) 0 (period-near rule start (fxmax low start)))]
            [current #f]

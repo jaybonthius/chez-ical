@@ -8,8 +8,7 @@
       (bytevector-copy! bv start out 0 (fx- end start))
       out))
 
-  ;; Calls (proc line number) for each unfolded line that is not empty.
-  ;; Unfolding is on octets, so a fold inside a character rejoins it.
+  ;; Unfolding is on octets, so that a fold inside a character rejoins it.
   (define (for-each-line bv proc)
     (let ([n (bytevector-length bv)])
       (define (line-end i)
@@ -45,13 +44,12 @@
                   (unless (fx= stop i) (proc (slice bv i stop) number))
                   (loop next (fx+ number 1)))))))))
 
-  ;; The string and whether the bytes were UTF-8.
   (define (decode bytes)
     (let ([s (utf8->string bytes)])
       (values s
-        (or (not (let find ([i 0])
+        (or (not (let scan ([i 0])
                    (and (fx< i (string-length s))
-                        (or (char=? (string-ref s i) #\xFFFD) (find (fx+ i 1))))))
+                        (or (char=? (string-ref s i) #\xFFFD) (scan (fx+ i 1))))))
             (bytevector=? (string->utf8 s) bytes)))))
 
   (define (name-char? c)
@@ -59,7 +57,7 @@
 
   ;; RFC 6868.
   (define (unescape-param s)
-    (if (not (let find ([i 0]) (and (fx< i (string-length s)) (or (char=? (string-ref s i) #\^) (find (fx+ i 1))))))
+    (if (not (let scan ([i 0]) (and (fx< i (string-length s)) (or (char=? (string-ref s i) #\^) (scan (fx+ i 1))))))
         s
         (let-values ([(port extract) (open-string-output-port)])
           (let ([n (string-length s)])
@@ -73,7 +71,6 @@
                        (loop (fx+ i 2))]
                       [else (put-char port c) (loop (fx+ i 1))]))))))))
 
-  ;; Returns the name, parameters and value text of a content line, or #f.
   (define (split-line s)
     (let ([n (string-length s)])
       (define (at? i c) (and (fx< i n) (char=? (string-ref s i) c)))
@@ -141,7 +138,6 @@
          (if (eof-object? bv) (make-bytevector 0) bv))]
       [else (assertion-violationf 'ical-read "~s is not a bytevector, string or binary input port" source)]))
 
-  ;; The VCALENDAR objects of the source, in order.
   (define (ical-read source)
     (define stack '())
     ;; How many open components have each name, so that an END is matched

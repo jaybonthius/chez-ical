@@ -1,5 +1,4 @@
 #!chezscheme
-;; Which instances of a calendar's components touch a span.
 (library (ical expand)
   (export ical-occurrences ical-occurrence-generator ical-property-time
     ical-occurrence? ical-occurrence-component ical-occurrence-calendar ical-occurrence-start
@@ -50,7 +49,6 @@
     (and (fx< (fx- wall slack) (query-to query))
          (fx> (fx+ wall (fx+ reach slack)) (query-from query))))
 
-  ;; The occurrence starting at start, or #f when it does not touch the span.
   (define (occurrence query component calendar spec start recurrence-id tzid)
     (and (near? query (point-wall start) (spec-reach spec))
          (let* ([viewer (query-viewer query)]
@@ -60,7 +58,6 @@
                   (make-occurrence component calendar (point-time start seconds)
                     (point-time end end-seconds) recurrence-id tzid seconds end-seconds))))))
 
-  ;; Streams are procedures that give the next occurrence, or #f at the end.
 
   (define (list-stream items)
     (lambda ()
@@ -69,8 +66,6 @@
              (set! items (cdr items))
              x))))
 
-  ;; A binary heap of pairs of an occurrence and a tag, ordered by the
-  ;; occurrence and then, for equal starts, by the tag's number.
   (define-record-type heap
     (sealed #t)
     (fields (mutable items) (mutable size))
@@ -145,8 +140,6 @@
                (next))])))
       next))
 
-  ;; Merges streams each in order; equal starts keep the order of the
-  ;; streams.
   (define (merged streams)
     (let ([heap (make-heap)])
       (define (take! source order)
@@ -164,14 +157,10 @@
                  (take! (entry-source first) (entry-order first))
                  (entry-occurrence first)))))))
 
-  ;; An override with RANGE=THISANDFUTURE, as the change it makes to the
-  ;; instances after id: move their walls by delta and give them its
-  ;; component and length.
   (define-record-type range
     (sealed #t)
     (fields id delta component spec))
 
-  ;; The overrides of one series: their ids, and their ranges in order.
   (define (series-ranges zones start overrides)
     (list-sort (lambda (a b) (fx< (range-id a) (range-id b)))
       (fold-left
@@ -188,15 +177,12 @@
                 out)))
         '() overrides)))
 
-  ;; The range that changes the instance with id: the last one before it.
   (define (range-of ranges id)
     (let loop ([ranges ranges] [found #f])
       (if (and (pair? ranges) (fx< (range-id (car ranges)) id))
           (loop (cdr ranges) (car ranges))
           found)))
 
-  ;; The dates, as day numbers, of EXDATE values without a time in a timed
-  ;; series, and the ids of the others.
   (define (exclusions zones master start)
     (let ([ids (make-eqv-hashtable)] [dates (make-eqv-hashtable)])
       (for-each
@@ -215,16 +201,14 @@
         (component-all master "EXDATE"))
       (values ids dates)))
 
-  ;; The streams of a recurring series: one for each rule in each stretch
-  ;; between ranges, and one for RDATE.
   (define (series-streams query calendar zones master start overridden ranges)
     (let*-values ([(spec) (component-end-spec zones master start)]
                   [(excluded excluded-dates) (exclusions zones master start)]
                   [(tzid) (point-tzid start)]
                   [(from) (query-from query)]
                   [(to) (query-to query)])
-      ;; Ids already given by a stream, so that two rules, or a rule and
-      ;; RDATE, give an instance once.
+      ;; Two rules, or a rule and RDATE, may give one instance, which section
+      ;; 3.8.5.3 lists once.
       (define given (make-eqv-hashtable))
       ;; A rule below DAILY gives two walls one instant at a clock change.
       (define several?
@@ -270,7 +254,6 @@
                           out)))
                   '() (component-all master "RDATE"))])
           (list-stream (list-sort occurrence<? items))))
-      ;; The instances of rule, and DTSTART, between the ranges around one.
       (define (rule-part rule range after before)
         (let* ([delta (if range (range-delta range) 0)]
                [reach (spec-reach (if range (range-spec range) spec))]
@@ -307,10 +290,10 @@
   (define (period-spec zones period tzid start)
     (let ([end (ical-period-end period)])
       (if (span? end)
-          (list 'nominal (fx+ (fx* 7 (span-weeks end)) (span-days end))
+          (nominal-spec (fx+ (fx* 7 (span-weeks end)) (span-days end))
             (fx+ (fx* 3600 (span-hours end)) (fx+ (fx* 60 (span-minutes end)) (span-seconds end))))
           (let ([end (value-point zones end tzid)])
-            (list 'exact
+            (exact-spec
               (fxmax 0 (if (eq? (point-kind start) 'zoned)
                            (fx- (point-id start end) (point-id start start))
                            (fx- (point-wall end) (point-wall start))))
@@ -325,14 +308,11 @@
   (define (instantiable? component)
     (and (member (ical-component-name component) '("VEVENT" "VTODO" "VJOURNAL")) #t))
 
-  ;; The start of a component that has no series: DTSTART, or a VTODO's DUE.
   (define (single-start zones component)
     (or (component-start zones component)
         (and (string=? (ical-component-name component) "VTODO")
              (property-point zones (component-property component "DUE")))))
 
-  ;; Adds to singles the occurrences of the components that stand alone, and
-  ;; to streams those of each series.
   (define (calendar-streams query calendar singles streams)
     (let* ([zones (make-zones calendar)]
            [components
@@ -387,8 +367,8 @@
                        streams)))]
                 [else (loop (cdr rest) (single c singles) streams)]))))))
 
-  ;; An override is an instance of its own, listed by its own times. Its
-  ;; recurrence id is given as the master writes times.
+  ;; An override is listed by its own times, since it may have moved into or
+  ;; out of the span.
   (define (single-override query calendar zones component master singles)
     (let* ([p (component-property component "RECURRENCE-ID")]
            [rid (property-point zones p)]
@@ -429,8 +409,6 @@
               (let-values ([(singles streams) (calendar-streams query (car rest) singles streams)])
                 (loop (cdr rest) singles streams)))))))
 
-  ;; A procedure that returns the occurrences touching [from, to) one at a
-  ;; time in order of start, then #f.
   (define (ical-occurrence-generator calendars from to viewer)
     (make-generator 'ical-occurrence-generator calendars from to viewer))
 
@@ -440,8 +418,6 @@
         (let ([o (next)])
           (if o (loop (cons o out)) (reverse out))))))
 
-  ;; The value of a DATE or DATE-TIME property of a component in calendar: a
-  ;; plain date, a plain date-time when floating, else a zoned date-time.
   (define (ical-property-time property calendar)
     (define who 'ical-property-time)
     (unless (ical-property? property) (assertion-violationf who "~s is not a property" property))

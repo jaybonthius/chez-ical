@@ -1,5 +1,4 @@
 #!chezscheme
-;; "This and later ones": a series cut in two at an instance.
 (library (ical split)
   (export ical-split-series)
   (import (chezscheme) (datetime) (ical data) (ical values) (ical civil) (ical zone) (ical series))
@@ -8,14 +7,12 @@
 
   (define (day-of wall) (fxdiv wall 86400))
 
-  ;; The property with its value replaced, its parameters kept.
   (define (revalue property value)
     (make-ical-property (ical-property-name property) (ical-property-params property) value))
 
   (define (with-properties component properties)
     (make-ical-component (ical-component-name component) properties (ical-component-components component)))
 
-  ;; Replaces each property that (change property) gives a list for.
   (define (change-properties component change)
     (with-properties component (apply append (map change (ical-component-properties component)))))
 
@@ -33,8 +30,6 @@
       (ical-recur-by-week-number rule) (ical-recur-by-month rule) (ical-recur-by-set-position rule)
       (ical-recur-week-start rule) (ical-recur-other rule)))
 
-  ;; The walls of rule's instances from start whose ids come before id, and
-  ;; the first that does not.
   (define (rule-split rule start split-id limit)
     (let ([next (rule-walls rule start (point-wall start) limit)])
       (let loop ([count 0])
@@ -76,8 +71,6 @@
     (define (before? value tzid)
       (let ([id (id-of value tzid)]) (and id (< id split-id))))
     (define rules (rule-values master start))
-    ;; For each rule, how many of its instances come before the split and the
-    ;; wall of the first that does not.
     (define splits
       (map (lambda (rule)
              (let-values ([(count wall) (rule-split rule start split-id (fx+ split-wall (fx* 86400 366 400)))])
@@ -129,8 +122,8 @@
          (let ([left (fx- (ical-recur-count rule) count)])
            (and (fx> left 0) (recur-with rule left (ical-recur-until rule))))]
         [else rule]))
-    ;; The RDATE or EXDATE values on one side of the split. A date in a timed
-    ;; series on the day of the split counts for both.
+    ;; A date in a timed series may exclude instances on both sides of a split in
+    ;; its day.
     (define (date-properties p after?)
       (let ([tzid (property-param (ical-property-params p) "TZID")]
             [value (ical-property-value p)])
@@ -150,17 +143,15 @@
     (define end-name (if (string=? (ical-component-name master) "VTODO") "DUE" "DTEND"))
     (define (start-property p wall)
       (revalue p (point-value start wall)))
-    ;; The end property of component moved so that it ends as long after wall
-    ;; as it ends after own-start.
     (define (end-property p component own-start wall)
       (let ([spec (component-end-spec zones component own-start)]
             [end (property-point zones p)])
         (case (point-kind own-start)
           [(date) (revalue p (days->date (fx+ (day-of wall) (fx- (day-of (point-wall end)) (day-of (point-wall own-start))))))]
-          [(floating) (revalue p (wall->date-time (fx+ wall (cadr spec))))]
+          [(floating) (revalue p (wall->date-time (fx+ wall (end-spec-seconds spec))))]
           [else
            (let* ([new-start (make-point 'zoned wall (point-zone own-start) (point-tzid own-start))]
-                  [seconds (fx+ (point-seconds new-start (time-zone "UTC")) (cadr spec))]
+                  [seconds (fx+ (point-seconds new-start (time-zone "UTC")) (end-spec-seconds spec))]
                   [zone (if (eq? (point-kind end) 'zoned) (point-zone end) (point-zone own-start))])
              (revalue p
                (if (eq? zone utc-zone)
@@ -216,12 +207,12 @@
                  (let ([spec (component-end-spec zones active own)])
                    (list (make-ical-property end-name (ical-property-params (component-property master "DTSTART"))
                            (point-value start
-                             (fx+ moved (if (eq? (car spec) 'exact)
-                                            (cadr spec)
-                                            (fx* 86400 (cadr spec))))))))]
+                             (fx+ moved (if (end-spec-exact? spec)
+                                            (end-spec-seconds spec)
+                                            (fx* 86400 (end-spec-days spec))))))))]
                 [else (list p)]))))))
-    ;; The THISANDFUTURE override in force at the split goes on in the new
-    ;; series, from its first instance that has no override of its own.
+    ;; Without the THISANDFUTURE override in force at the split, the new series
+    ;; would lose its change to the instances after it.
     (define (carried)
       (let ([active
               (fold-left (lambda (best c)
@@ -262,7 +253,6 @@
                 (ical-component-components calendar))
               (cons (after-master) (append (carried) (after-overrides))))))))
 
-  ;; The first rule instance after wall that no override names.
   (define (next-instance rules start wall overrides zones id-of-wall)
     (let ([taken (filter values (map (lambda (c)
                                        (let ([point (rid-point zones c)])

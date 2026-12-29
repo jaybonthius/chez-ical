@@ -1,6 +1,4 @@
 #!chezscheme
-;; The value types of RFC 5545 section 3.3, between their text and Scheme
-;; values.
 (library (ical values)
   (export decode-value encode-value property-param weekday-names token?
     make-ical-component make-ical-property make-ical-period make-ical-time make-ical-recur)
@@ -54,7 +52,7 @@
       [("UTC-OFFSET") 'utc-offset]
       [else #f]))
 
-  ;; Reading. A decoder returns #f for text its type cannot read.
+  ;; A decoder returns #f for text its type cannot read.
 
   ;; The limit keeps a hostile run of digits from building a bignum in
   ;; quadratic time.
@@ -180,8 +178,7 @@
          (loop (fx- i 1) i (cons (substring s (fx+ i 1) end) parts))]
         [else (loop (fx- i 1) end parts)])))
 
-  ;; Splits TEXT at separators that no backslash escapes, and unescapes each
-  ;; part. An escape section 3.3.11 does not know stays as written.
+  ;; An escape that section 3.3.11 does not know stays as written.
   (define (parse-text s separator)
     (let ([n (string-length s)])
       (let loop ([i 0] [start 0] [chunks '()] [parts '()])
@@ -243,15 +240,14 @@
                              (loop (fx+ i 1) (fxand bits (fx- (fxsll 1 held) 1)) held))
                            (loop (fx+ i 1) bits held))))))))))
 
-  ;; "MO", "+2TU" or "-1SU" as (ordinal . weekday), 0 meaning every one.
   (define (parse-weekday s)
     (let ([n (string-length s)])
       (and (fx>= n 2)
-           (let ([day (let find ([i 0])
+           (let ([day (let scan ([i 0])
                         (cond
                           [(fx= i 7) #f]
                           [(string-ci=? (substring s (fx- n 2) n) (vector-ref weekday-names i)) (fx+ i 1)]
-                          [else (find (fx+ i 1))]))]
+                          [else (scan (fx+ i 1))]))]
                  [ordinal (if (fx= n 2) 0 (and (fx<= n 5) (signed s 0 (fx- n 2))))])
              (and day ordinal
                   (or (fx= n 2) (fx<= 1 (fxabs ordinal) 53))
@@ -267,7 +263,6 @@
                    (split-on s #\,))])
       (and (for-all values items) items)))
 
-  ;; Why a recurrence rule breaks a MUST NOT of section 3.3.10, or #f.
   (define (rule-fault frequency count until by-day by-month-day by-year-day by-week-number)
     (cond
       [(and count until) "COUNT and UNTIL together"]
@@ -280,7 +275,6 @@
        "a numbered BYDAY outside a MONTHLY or YEARLY rule"]
       [else #f]))
 
-  ;; Returns the rule, or a string saying why it cannot be read.
   (define (parse-recur s)
     (let loop ([parts (split-on s #\;)] [seen '()] [fields '()] [other '()])
       (define (field key default) (cond [(assq key fields) => cdr] [else default]))
@@ -299,15 +293,15 @@
         [(string=? (car parts) "") (loop (cdr parts) seen fields other)]
         [else
          (let* ([part (car parts)]
-                [eq (let find ([i 0])
+                [equals (let scan ([i 0])
                       (cond
                         [(fx= i (string-length part)) #f]
                         [(char=? (string-ref part i) #\=) i]
-                        [else (find (fx+ i 1))]))])
-           (if (not eq)
+                        [else (scan (fx+ i 1))]))])
+           (if (not equals)
                "a rule part without ="
-               (let* ([key (string-upcase (substring part 0 eq))]
-                      [text (substring part (fx+ eq 1) (string-length part))])
+               (let* ([key (string-upcase (substring part 0 equals))]
+                      [text (substring part (fx+ equals 1) (string-length part))])
                  (define (keep name value)
                    (if value
                        (loop (cdr parts) (cons key seen) (cons (cons name value) fields) other)
@@ -345,7 +339,6 @@
                           (let ([d (parse-weekday text)]) (and d (fx= (car d) 0) (cdr d))))]
                        [else (loop (cdr parts) (cons key seen) fields (cons (cons key text) other))])))))])))
 
-  ;; The value of one item, or #f when the text is not of the type.
   (define (decode-one type text)
     (case type
       [(text) (car (parse-text text #f))]
@@ -366,8 +359,6 @@
       [(binary) (parse-base64 text)]
       [else text]))
 
-  ;; Returns the value and, for text its type cannot read, why; the value is
-  ;; then the text itself.
   (define (decode-value name params text)
     (let* ([declared (property-param params "VALUE")]
            [type (if declared (value-type-name declared) (default-type name))])
@@ -390,8 +381,6 @@
              [(eq? value 'false) (values #f #f)]
              [value (values value #f)]
              [else (fail #f)]))])))
-
-  ;; Writing.
 
   (define (control? c)
     (and (or (char<? c #\space) (char=? c #\delete)) (not (char=? c #\tab))))
@@ -643,8 +632,6 @@
                (loop (cdr items) params (cons item out)))))]
       [else (values params value)]))
 
-  ;; The parameters, with VALUE, ENCODING and TZID added as the value needs,
-  ;; the value text, and the value itself with zoned date-times unzoned.
   (define (encode-value who name params value)
     (let*-values ([(params value) (unzone-value who params value)])
       (let* ([declared-name (property-param params "VALUE")]

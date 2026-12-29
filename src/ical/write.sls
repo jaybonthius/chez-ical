@@ -19,9 +19,9 @@
     '("ALTREP" "DELEGATED-FROM" "DELEGATED-TO" "DIR" "MEMBER" "SENT-BY"))
 
   (define (needs-quotes? s)
-    (let find ([i 0])
+    (let scan ([i 0])
       (and (fx< i (string-length s))
-           (or (memv (string-ref s i) '(#\: #\; #\,)) (find (fx+ i 1))))))
+           (or (memv (string-ref s i) '(#\: #\; #\,)) (scan (fx+ i 1))))))
 
   (define (property-line property)
     (or (%ical-property-raw property)
@@ -85,7 +85,6 @@
              (loop (append (ical-component-components x)
                      (cons (string-append "END:" (ical-component-name x)) (cdr pending))))])))))
 
-  ;; Writes a component, or a list of them, to a binary port.
   (define (ical-write components port)
     (unless (and (output-port? port) (binary-port? port))
       (assertion-violationf 'ical-write "~s is not a binary output port" port))

@@ -1,6 +1,7 @@
 #!chezscheme
 (library (ical data)
   (export
+    component-property component-value
     ical-component? %make-ical-component ical-component-name ical-component-properties
     ical-component-components %ical-component-problems
 
@@ -84,6 +85,13 @@
   (define-checked-accessors ical-recur? (ical-recur-frequency %recur-frequency) (ical-recur-until %recur-until) (ical-recur-count %recur-count) (ical-recur-interval %recur-interval) (ical-recur-by-second %recur-by-second) (ical-recur-by-minute %recur-by-minute) (ical-recur-by-hour %recur-by-hour) (ical-recur-by-day %recur-by-day) (ical-recur-by-month-day %recur-by-month-day) (ical-recur-by-year-day %recur-by-year-day) (ical-recur-by-week-number %recur-by-week-number) (ical-recur-by-month %recur-by-month) (ical-recur-by-set-position %recur-by-set-position) (ical-recur-week-start %recur-week-start) (ical-recur-other %recur-other))
 
   (define-checked-accessors ical-problem? (ical-problem-line %problem-line) (ical-problem-name %problem-name) (ical-problem-message %problem-message))
+
+  (define (component-property component name)
+    (find (lambda (p) (string=? (%property-name p) name)) (%component-properties component)))
+
+  (define (component-value component name)
+    (let ([p (component-property component name)])
+      (and p (%property-value p))))
 
   (define-condition-type &ical &error make-ical-error ical-error?)
 

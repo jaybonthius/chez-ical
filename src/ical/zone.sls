@@ -1,13 +1,11 @@
 #!chezscheme
-;; A TZID's zone, from the system database or from a VTIMEZONE, and writing a
-;; VTIMEZONE for a database zone. A file-defined zone keeps a cache, so one
-;; zone record belongs to one thread.
 (library (ical zone)
   (export find-zone database-zone zone-wall->seconds zone-offset zone-zoned zone-name
     wall->seconds-in seconds->wall-in ical-vtimezone)
   (import (chezscheme) (datetime) (ical data) (ical values) (ical civil) (ical rule))
 
-  ;; Tz is a chez-datetime zone, or #f for a zone the file defines.
+  ;; Tz is #f for a zone the file defines, whose cache makes the record belong
+  ;; to one thread.
   (define-record-type zone
     (sealed #t)
     (fields name tz observances cache))
@@ -58,10 +56,6 @@
                    (ical-component-properties c))))
       (ical-component-components calendar)))
 
-  (define (value component name)
-    (let ([p (find (lambda (p) (string=? (ical-property-name p) name)) (ical-component-properties component))])
-      (and p (ical-property-value p))))
-
   (define (local-wall x)
     (cond
       [(plain-date-time? x) (date-time->wall x)]
@@ -69,11 +63,11 @@
       [else #f]))
 
   (define (parse-observance component)
-    (let ([start (local-wall (value component "DTSTART"))]
-          [from (value component "TZOFFSETFROM")]
-          [to (value component "TZOFFSETTO")])
+    (let ([start (local-wall (component-value component "DTSTART"))]
+          [from (component-value component "TZOFFSETFROM")]
+          [to (component-value component "TZOFFSETTO")])
       (and start (fixnum? from) (fixnum? to)
-           (let* ([rule (value component "RRULE")]
+           (let* ([rule (component-value component "RRULE")]
                   ;; Every producer's onsets are yearly; another frequency
                   ;; could make billions of them.
                   [rule (and (ical-recur? rule) (eq? (ical-recur-frequency rule) 'yearly) rule)]
@@ -103,8 +97,6 @@
               '() (ical-component-components component))])
       (and (pair? observances) (make-zone tzid #f observances (make-eqv-hashtable)))))
 
-  ;; The zone of a TZID in calendar, or #f: the database's for a name it
-  ;; knows, else the calendar's definition.
   (define (find-zone calendar tzid)
     (cond
       [(lookup tzid) => database-zone]
@@ -112,7 +104,6 @@
       [(suffix-zone tzid) => database-zone]
       [else #f]))
 
-  ;; The wall times of an observance's rule from low to before high.
   (define (rule-onsets o low high)
     (let ([rule (observance-rule o)])
       (if (not rule)
@@ -125,8 +116,6 @@
   (define (given-onsets o)
     (cons (observance-start o) (observance-rdates o)))
 
-  ;; The latest onset before the wall time bound, or #f, searching back
-  ;; from it in widening runs of years.
   (define (last-onset-before o bound)
     (let* ([until (observance-until o)]
            [high (if until (fxmin bound (fx+ until 1)) bound)]
@@ -145,9 +134,7 @@
       (fold-left (lambda (best w) (if (and (fx< w bound) (or (not best) (fx> w best))) w best))
         by-rule (given-onsets o))))
 
-  ;; The onsets that decide offsets in year, as (instant . observance) in
-  ;; order: those from the year before to the year after, and each
-  ;; observance's last one before them.
+  ;; No other onset can decide an offset within year.
   (define (transitions zone year)
     (or (hashtable-ref (zone-cache zone) year #f)
         (let* ([low (january (fx- year 1))]
@@ -198,12 +185,12 @@
         (instant-seconds
           (zoned-date-time-instant (plain-date-time->zoned-date-time (wall->date-time wall) (zone-tz zone))))
         (let* ([earlier (zone-offset zone (fx- wall 172800))]
-               [transitions (transitions zone (utc-seconds-year wall))])
+               [near (transitions zone (utc-seconds-year wall))])
           (define (gap)
             (let loop ([i 0])
-              (and (fx< i (vector-length transitions))
-                   (let* ([at (car (vector-ref transitions i))]
-                          [to (observance-to (cdr (vector-ref transitions i)))]
+              (and (fx< i (vector-length near))
+                   (let* ([at (car (vector-ref near i))]
+                          [to (observance-to (cdr (vector-ref near i)))]
                           [from (and (fx< (fxabs (fx- at wall)) 259200) (zone-offset zone (fx- at 1)))])
                      (if (and from (fx<= (fx+ at from) wall) (fx< wall (fx+ at to)))
                          (fx- wall from)
@@ -213,31 +200,26 @@
               (let* ([later (zone-offset zone (fx+ wall 172800))]
                      [valid (filter occurs?
                               (cons* earlier later
-                                (let loop ([i (fx- (vector-length transitions) 1)] [out '()])
+                                (let loop ([i (fx- (vector-length near) 1)] [out '()])
                                   (cond
                                     [(fx< i 0) out]
-                                    [(fx< (fxabs (fx- (car (vector-ref transitions i)) wall)) 259200)
-                                     (loop (fx- i 1) (cons (observance-to (cdr (vector-ref transitions i))) out))]
+                                    [(fx< (fxabs (fx- (car (vector-ref near i)) wall)) 259200)
+                                     (loop (fx- i 1) (cons (observance-to (cdr (vector-ref near i))) out))]
                                     [else (loop (fx- i 1) out)]))))])
                 (fx- wall (if (null? valid) earlier (apply fxmax valid))))))))
 
-  ;; The instant in zone as a zoned date-time; a file-defined zone has the
-  ;; fixed offset it has then.
+  ;; chez-datetime builds no zone from a list of changes, so a file-defined
+  ;; zone is shown at the fixed offset it has at that instant.
   (define (zone-zoned zone seconds)
     (instant->zoned-date-time (make-instant seconds 0)
       (or (zone-tz zone) (fixed-time-zone (zone-offset zone seconds)))))
 
-  ;; The same with a chez-datetime zone, for the viewer's.
   (define (wall->seconds-in tz wall)
     (instant-seconds (zoned-date-time-instant (plain-date-time->zoned-date-time (wall->date-time wall) tz))))
 
   (define (seconds->wall-in tz seconds)
     (fx+ seconds (time-zone-offset tz (make-instant seconds 0))))
 
-  ;; Writing.
-
-  ;; Each change of offset in [low, high) as (wall before after name), wall
-  ;; being local time in the offset before.
   (define (changes tz low high)
     (let loop ([at (make-instant low 0)] [out '()])
       (let ([next (time-zone-next-transition tz at)])
@@ -249,16 +231,10 @@
                   out)))
             (reverse out)))))
 
-  ;; The year, month, time of day, week of the month from 1 and whether the
-  ;; day is in the month's last seven.
   (define (describe wall)
     (let-values ([(y m d) (civil-from-days (fxdiv wall 86400))])
       (values y m (fxmod wall 86400) (fx+ (fxquotient (fx- d 1) 7) 1) (fx> (fx+ d 7) (days-in-month y m)))))
 
-  ;; The longest run at the head of walls that one yearly rule gives:
-  ;; consecutive years, the same month, weekday and time, and the same week
-  ;; of the month or always the last. Returns its length and the BYDAY
-  ;; ordinal.
   (define (yearly-run walls)
     (let-values ([(year month clock week last?) (describe (car walls))])
       (let loop ([rest (cdr walls)] [n 1] [year year] [week? #t] [last-week? last?])
@@ -296,8 +272,6 @@
             [else '()]))
         '())))
 
-  ;; The observances of one (before after name) group: a rule for each run
-  ;; of three years or more, and the other onsets in one with RDATE.
   (define (group-observances before after name walls)
     (let loop ([walls walls] [rest '()] [out '()])
       (if (null? walls)
@@ -310,8 +284,6 @@
                   (cons (observance-component before after name (list-head walls n) ordinal) out))
                 (loop (cdr walls) (cons (car walls) rest) out))))))
 
-  ;; A VTIMEZONE that gives tz's offsets from the start of from-year to the
-  ;; end of to-year.
   (define (ical-vtimezone tz from-year to-year)
     (define who 'ical-vtimezone)
     (unless (and (time-zone? tz) (time-zone-name tz))

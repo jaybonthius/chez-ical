@@ -80,7 +80,6 @@
     (check-name 'ical-find-components name)
     (filter (lambda (c) (string-ci=? (ical-component-name c) name)) (ical-component-components component)))
 
-  ;; The value of the first property of that name, else default.
   (define ical-value
     (case-lambda
       [(component name) (ical-value component name #f)]
@@ -143,7 +142,6 @@
     (rebuild component (ical-component-properties component)
       (map (lambda (c) (if (eq? c old) new c)) (ical-component-components component))))
 
-  ;; What reading found wrong in component and its components.
   (define (ical-problems component)
     (check-component 'ical-problems component)
     (let loop ([pending (list component)] [out '()])

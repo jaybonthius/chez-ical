@@ -1,6 +1,4 @@
 #!chezscheme
-;; Day numbers count from 1970-01-01, and wall seconds are local time
-;; counted the same way without an offset.
 (library (ical civil)
   (export days-from-civil civil-from-days weekday-from-days days-in-year
     date->days days->date date-time->wall wall->date-time)
@@ -34,7 +32,6 @@
            [year (fx+ yoe (fx* era 400))])
       (values (if (fx<= month 2) (fx+ year 1) year) month day)))
 
-  ;; Monday is 1 and Sunday 7, as ISO 8601 numbers them.
   (define (weekday-from-days days) (fx+ (fxmod (fx+ days 3) 7) 1))
 
   (define (days-in-year year) (if (leap-year? year) 366 365))
@@ -45,6 +42,7 @@
   (define (days->date days)
     (let-values ([(y m d) (civil-from-days days)]) (make-plain-date y m d)))
 
+  ;; Wall seconds are local time counted from 1970-01-01 without an offset.
   (define (date-time->wall dt)
     (fx+ (fx* 86400 (days-from-civil (plain-date-time-year dt) (plain-date-time-month dt)
                       (plain-date-time-day dt)))
