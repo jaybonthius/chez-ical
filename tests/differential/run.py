@@ -214,6 +214,10 @@ class Partial(list):
     """The first instances only, the implementation having stopped early."""
 
 
+class Repeated(list):
+    """An answer that holds an instance twice."""
+
+
 def cut(case, stamps):
     """The stamps before the window's end."""
     end = (window(case)[1] - dt.timedelta(days=2)).strftime("%Y%m%d")
@@ -270,8 +274,8 @@ def ask_emacs(emacs, case):
     partial = stamps[-1:] == ["partial"]
     if partial:
         stamps = stamps[:-1]
-    if case.kind == "zoned":
-        stamps = sorted(set(stamps))
+    if len(set(stamps)) < len(stamps):
+        return Repeated(cut(case, stamps))
     return Partial(cut(case, stamps)) if partial else cut(case, stamps)
 
 
@@ -287,7 +291,6 @@ def classify(name, case, theirs, ours):
         return f"{name}: raises"
     if isinstance(ours, str):
         return None
-    repeats = len(set(theirs)) < len(theirs)
     if name == "dateutil":
         if "BYWEEKNO" in parts and not {"BYDAY", "BYMONTHDAY", "BYYEARDAY"} & set(parts):
             return "dateutil: every day of a week; section 3.3.10 takes the weekday from DTSTART"
@@ -298,8 +301,10 @@ def classify(name, case, theirs, ours):
     elif name == "libical":
         if negative_monthday and freq not in ("MONTHLY",):
             return "libical: loses negative BYMONTHDAY, which section 3.3.10 allows"
-        if "-" in parts.get("BYYEARDAY", "") and freq in ("HOURLY", "MINUTELY", "SECONDLY"):
+        if "-" in parts.get("BYYEARDAY", ""):
             return "libical: loses negative BYYEARDAY, which section 3.3.10 allows"
+        if "BYYEARDAY" in parts and "BYMONTH" in parts and not theirs:
+            return "libical: nothing for BYYEARDAY limited by BYMONTH"
         limiting = {"HOURLY": {"BYHOUR"}, "MINUTELY": {"BYHOUR", "BYMINUTE"},
                     "SECONDLY": {"BYHOUR", "BYMINUTE", "BYSECOND"}}
         if limiting.get(freq, set()) & set(parts):
@@ -313,7 +318,7 @@ def classify(name, case, theirs, ours):
         if freq == "WEEKLY" and "WKST" in parts and "INTERVAL" in parts:
             return "libical: weeks of an interval not counted from WKST"
     elif name == "emacs":
-        if repeats:
+        if isinstance(theirs, Repeated):
             return "emacs: an instance twice; section 3.8.5.3 ignores duplicates"
         if "BYWEEKNO" in parts:
             return "emacs: week numbers other than ISO 8601's from WKST"
@@ -325,6 +330,8 @@ def classify(name, case, theirs, ours):
             return "emacs: loses instances below DAILY in a zone, which section 3.3.10 limits only by BY parts"
         if freq == "WEEKLY" and "BYMONTH" in parts:
             return "emacs: loses the instance of a week that BYMONTH keeps"
+        if "BYSETPOS" in parts and "BYMONTHDAY" in parts:
+            return "emacs: BYSETPOS not applied to the whole set of one interval"
     return None
 
 
@@ -609,13 +616,13 @@ def describe(name, value):
 def icalendar_drops(line):
     """Whether this is a property icalendar misreads: one with a backslash in a
     parameter, which it takes as an escape, or with a space or tab at either
-    end of a parameter's value, which it removes. Section 3.1 makes both part
-    of the value."""
+    end of a parameter's value or beside an =, which it removes. Section 3.1
+    makes all of them part of the value."""
     parts = line.split("|")
     if len(parts) != 4 or not parts[2]:
         return False
     params = parts[2]
-    ends = ("=\\9;", "= ", "\\9;;ROLE", " ;ROLE")
+    ends = ("=\\9;", "= ", "\\9;;ROLE", " ;ROLE", "\\9;=", " =", "=\\9;", "= ")
     return "\\5C;" in params or any(x in params for x in ends) or params.endswith(("\\9;", " "))
 
 
