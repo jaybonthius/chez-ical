@@ -212,9 +212,10 @@
       (define given (make-eqv-hashtable))
       ;; A rule below DAILY gives two walls one instant at a clock change.
       (define several?
-        (or (fx> (fx+ (length (component-all master "RRULE")) (length (component-all master "RDATE"))) 1)
-            (exists (lambda (r) (memq (ical-recur-frequency r) '(secondly minutely hourly)))
-              (rule-values master start))))
+        (or (pair? (component-all master "RDATE"))
+            (let ([rules (rule-values master start)])
+              (or (and (pair? rules) (pair? (cdr rules)))
+                  (exists (lambda (r) (memq (ical-recur-frequency r) '(secondly minutely hourly))) rules)))))
       (define (wanted? id wall)
         (not (or (hashtable-ref excluded id #f)
                  (hashtable-ref excluded-dates (fxdiv wall 86400) #f)
@@ -224,14 +225,13 @@
         (let* ([wall (point-series-wall start point)]
                [id (point-id start point)])
           (and (wanted? id wall)
-               (let ([o (if range
-                            (occurrence query (range-component range) calendar (range-spec range)
-                              (make-point (point-kind start) (fx+ wall (range-delta range)) (point-zone start) tzid)
-                              (point-value start wall) tzid)
-                            (occurrence query master calendar point-spec point
-                              (point-value start wall) tzid))])
-                 (when (and o several?) (hashtable-set! given id #t))
-                 o))))
+               (begin
+                 (when several? (hashtable-set! given id #t))
+                 (if range
+                     (occurrence query (range-component range) calendar (range-spec range)
+                       (make-point (point-kind start) (fx+ wall (range-delta range)) (point-zone start) tzid)
+                       (point-value start wall) tzid)
+                     (occurrence query master calendar point-spec point (point-value start wall) tzid))))))
       (define (rdate-stream)
         (let ([items
                 (fold-left
@@ -335,7 +335,7 @@
         (let ([start (single-start zones component)])
           (if start
               (let ([o (occurrence query component calendar (component-end-spec zones component start)
-                         start #f #f)])
+                         start #f (point-tzid start))])
                 (if o (cons o singles) singles))
               singles)))
       (for-each

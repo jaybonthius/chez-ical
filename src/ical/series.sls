@@ -144,7 +144,7 @@
              [(or (fx< days 0) (fx< seconds 0)) '(nominal 0 0)]
              [date? (days-only (list 'nominal (fx+ days (fxdiv (fx+ seconds 86399) 86400)) 0))]
              [else (list 'nominal days seconds)]))]
-        [(and date? (not (string=? name "VTODO"))) '(nominal 1 0)]
+        [date? '(nominal 1 0)]
         [else '(nominal 0 0)])))
 
   ;; The end of the instance starting at start and at seconds: its point and

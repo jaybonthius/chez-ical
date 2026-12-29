@@ -96,9 +96,6 @@
       (or (memv split-id rdates)
           (= split-id (id-of-wall (point-wall start)))
           (exists (lambda (s) (and (caddr s) (= (id-of-wall (caddr s)) split-id))) splits)))
-    (define first-before?
-      (or (< (id-of-wall (point-wall start)) split-id)
-          (exists (lambda (id) (< id split-id)) rdates)))
     (define anchor
       (cond
         [(null? rules) split-wall]
@@ -170,14 +167,14 @@
                    (make-instant seconds 0)
                    (wall->date-time (fx+ seconds (zone-offset zone seconds))))))])))
     (define (uid-property p) (revalue p new-uid))
-    (define before-master
+    (define (before-master)
       (change-properties master
         (lambda (p)
           (case (ical-property-name p)
             [("RRULE") (rule-properties p rule-before)]
             [("RDATE" "EXDATE") (date-properties p #f)]
             [else (list p)]))))
-    (define after-master
+    (define (after-master)
       (change-properties master
         (lambda (p)
           (let ([name (ical-property-name p)])
@@ -191,35 +188,11 @@
     (define (rid-before? c)
       (let ([point (rid-point zones c)])
         (and point (< (point-id start point) split-id))))
-    (define after-overrides
+    (define (after-overrides)
       (map (lambda (c)
              (change-properties c
                (lambda (p) (if (string=? (ical-property-name p) "UID") (list (uid-property p)) (list p)))))
         (remp rid-before? overrides)))
-    ;; The THISANDFUTURE override in force at the split goes on in the new
-    ;; series, from its first instance that has no override of its own.
-    (define carried
-      (let ([active
-              (fold-left (lambda (best c)
-                           (if (and (range? c) (rid-before? c)
-                                    (or (not best)
-                                        (> (point-id start (rid-point zones c)) (point-id start (rid-point zones best)))))
-                               c
-                               best))
-                #f overrides)])
-        (cond
-          [(not active) '()]
-          [(exists (lambda (c)
-                     (and (rid-point zones c) (= (point-id start (rid-point zones c)) (id-of-wall anchor))))
-             overrides)
-           (let ([at (find (lambda (c)
-                             (and (rid-point zones c) (= (point-id start (rid-point zones c)) (id-of-wall anchor))))
-                       overrides)])
-             (if (range? at)
-                 '()
-                 (let ([next (next-instance rules start anchor overrides zones id-of-wall)])
-                   (if next (list (carry active next)) '()))))]
-          [else (list (carry active anchor))])))
     (define (carry active wall)
       (let* ([own (component-start zones active)]
              [delta (fx- (point-series-wall start own)
@@ -247,15 +220,39 @@
                                             (cadr spec)
                                             (fx* 86400 (cadr spec))))))))]
                 [else (list p)]))))))
+    ;; The THISANDFUTURE override in force at the split goes on in the new
+    ;; series, from its first instance that has no override of its own.
+    (define (carried)
+      (let ([active
+              (fold-left (lambda (best c)
+                           (if (and (range? c) (rid-before? c)
+                                    (or (not best)
+                                        (> (point-id start (rid-point zones c)) (point-id start (rid-point zones best)))))
+                               c
+                               best))
+                #f overrides)])
+        (cond
+          [(not active) '()]
+          [(exists (lambda (c)
+                     (and (rid-point zones c) (= (point-id start (rid-point zones c)) (id-of-wall anchor))))
+             overrides)
+           (let ([at (find (lambda (c)
+                             (and (rid-point zones c) (= (point-id start (rid-point zones c)) (id-of-wall anchor))))
+                       overrides)])
+             (if (range? at)
+                 '()
+                 (let ([next (next-instance rules start anchor overrides zones id-of-wall)])
+                   (if next (list (carry active next)) '()))))]
+          [else (list (carry active anchor))])))
     (unless instance?
       (assertion-violationf who "~s is not an instance of the series" recurrence-id))
-    (if (not first-before?)
+    (if (<= split-id (id-of-wall (point-wall start)))
         (values #f calendar)
         (values
           (make-ical-component "VCALENDAR" (ical-component-properties calendar)
             (fold-right (lambda (c out)
                           (cond
-                            [(eq? c master) (cons before-master out)]
+                            [(eq? c master) (cons (before-master) out)]
                             [(memq c overrides) (if (rid-before? c) (cons c out) out)]
                             [else (cons c out)]))
               '() (ical-component-components calendar)))
@@ -263,7 +260,7 @@
             (append
               (filter (lambda (c) (string=? (ical-component-name c) "VTIMEZONE"))
                 (ical-component-components calendar))
-              (cons after-master (append carried after-overrides)))))))
+              (cons (after-master) (append (carried) (after-overrides))))))))
 
   ;; The first rule instance after wall that no override names.
   (define (next-instance rules start wall overrides zones id-of-wall)
