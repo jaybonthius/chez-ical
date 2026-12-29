@@ -1,5 +1,3 @@
-;; The library's side of the comparison: reads requests on standard input and
-;; answers each with one line.
 (import (chezscheme) (datetime) (ical))
 
 (define utc (time-zone "UTC"))
@@ -38,7 +36,6 @@
     (let ([o (and (< i n) (next))])
       (if o (loop (+ i 1) (cons o out)) (reverse out)))))
 
-;; (rule dtstart-line rrule from to limit): the starts of the instances.
 (define (rule-answer start rule from to limit)
   (let* ([cal (car (ical-read (string-append "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n" start "\r\nRRULE:" rule
                                  "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")))]
@@ -49,7 +46,6 @@
           (map (lambda (o) (stamp (ical-occurrence-start o)))
             (first-n (ical-occurrence-generator cal (parse-bound from) (parse-bound to) utc) (string->number limit)))))))
 
-;; (file path from to): every instance as start/end/summary.
 (define (file-answer path from to)
   (format "~{~a~^ ~}"
     (map (lambda (o)
@@ -87,8 +83,6 @@
     [(list? value) (format "~{~a~^,~}" (map describe value))]
     [else (format "~a" value)]))
 
-;; (properties path): each property of each component as
-;; component|name|parameters|value.
 (define (properties-answer path)
   (let ([out '()])
     (let walk ([components (ical-read (read-file path))])
@@ -108,7 +102,6 @@
         components))
     (format "~{~a~^\t~}" (reverse out))))
 
-;; (rewrite path out): reads path and writes it to out.
 (define (rewrite-answer path out)
   (call-with-port (open-file-output-port out (file-options no-fail))
     (lambda (port) (ical-write (ical-read (read-file path)) port)))

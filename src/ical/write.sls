@@ -14,7 +14,6 @@
             [(#\") (put-string port "^'")]
             [else (put-char port c)])))))
 
-  ;; Parameters whose values section 3.2 and RFC 7986 require to be quoted.
   (define quoted-parameters
     '("ALTREP" "DELEGATED-FROM" "DELEGATED-TO" "DIR" "MEMBER" "SENT-BY"))
 

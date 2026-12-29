@@ -1,10 +1,3 @@
-"""Compares the library with other implementations on generated input.
-
-Rules are compared with python-dateutil, libical and Emacs; calendar files
-with overrides with recurring-ical-events; parsed and written properties with
-python's icalendar. Disagreements are written to <work>/disagreements.txt.
-"""
-
 import argparse
 import base64
 import collections
@@ -31,7 +24,7 @@ LIMIT = 40
 
 
 class TooSlow(Exception):
-    """Raised when an implementation takes longer than it is given."""
+    pass
 
 
 def limited(seconds, thunk):
@@ -47,8 +40,6 @@ def limited(seconds, thunk):
 
 
 class Helper:
-    """A process that answers one line for each line it is sent."""
-
     def __init__(self, command):
         self.command = command
         self.process = None
@@ -85,7 +76,6 @@ def stamp(x):
     return x.strftime("%Y%m%d")
 
 
-# Rules.
 
 def some(rng, values, most=3):
     # In order: libical gives the instances of an unordered list out of order.
@@ -93,7 +83,6 @@ def some(rng, values, most=3):
 
 
 def random_rule(rng):
-    """A rule that breaks no MUST NOT of RFC 5545 section 3.3.10."""
     freq = rng.choice(FREQUENCIES[:3] if rng.random() < 0.15 else FREQUENCIES[3:])
     parts = [("FREQ", freq)]
     if rng.random() < 0.4:
@@ -151,7 +140,6 @@ def horizon(freq):
 
 
 def dateutil_instances(rule, start, until_date, limit):
-    """Dateutil's instances of rule from start, those before until_date."""
     out = []
     for x in dateutil.rrule.rrulestr(rule, dtstart=start, cache=False):
         if x.date() >= until_date or len(out) >= limit:
@@ -211,15 +199,14 @@ def window(case):
 
 
 class Partial(list):
-    """The first instances only, the implementation having stopped early."""
+    pass
 
 
 class Repeated(list):
-    """An answer that holds an instance twice."""
+    pass
 
 
 def cut(case, stamps):
-    """The stamps before the window's end."""
     end = (window(case)[1] - dt.timedelta(days=2)).strftime("%Y%m%d")
     return [s for s in stamps if s[:8] < end][: case.limit]
 
@@ -280,8 +267,6 @@ def ask_emacs(emacs, case):
 
 
 def classify(name, case, theirs, ours):
-    """Why an implementation departs from RFC 5545, for the departures found
-    by reading each disagreement; None sends a new one to be read."""
     parts = dict(p.split("=") for p in case.rule.split(";"))
     freq = parts["FREQ"]
     negative_monthday = "-" in parts.get("BYMONTHDAY", "")
@@ -338,6 +323,7 @@ def classify(name, case, theirs, ours):
 def compare_rules(options, library, report):
     rng = random.Random(options.seed)
     others = {"dateutil": None}
+    # A process of its own, as a rule libical rejects can abort it.
     libical = Helper([options.libical_python, os.path.join(HERE, "libical.py"), options.libical])
     others["libical"] = libical
     emacs = None
@@ -394,7 +380,6 @@ def brief(answer):
     return " ".join(answer[:8]) + (f" … ({len(answer)})" if len(answer) > 8 else "")
 
 
-# Calendar files with overrides, RDATE and EXDATE.
 
 def vtimezone(zone):
     component = icalendar.Timezone.from_tzid(zone, first_date=dt.date(2020, 1, 1), last_date=dt.date(2032, 1, 1))
@@ -517,7 +502,6 @@ def compare_files(options, library, report):
               f"{counts[kind, 'differ']} differ otherwise")
 
 
-# Parsing and writing.
 
 PIECES = ["a", "b", " ", "é", "€", "𝄞", ",", ";", ":", "\\", "\"", "'", "^", "\n", "n", "=", "\t", "."]
 
@@ -562,7 +546,6 @@ def random_calendar(rng):
 
 
 def refold(rng, data):
-    """Data unfolded and folded again at random octets, also inside characters."""
     lines = data.replace(b"\r\n ", b"").split(b"\r\n")
     out = bytearray()
     for line in lines:
@@ -579,7 +562,6 @@ def refold(rng, data):
 
 
 def reference_properties(data):
-    """Python icalendar's reading of data, described as answer.sps does."""
     calendar = icalendar.Calendar.from_ical(data)
     out = []
     for component in calendar.walk():

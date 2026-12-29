@@ -8,6 +8,10 @@
   (call-with-string-output-port
     (lambda (port) (do ([k 0 (fx+ k 1)]) ((fx= k n)) (put-string port (f k))))))
 
+(define (comma-range n)
+  (let ([s (numbered n (lambda (i) (format "~a," i)))])
+    (substring s 0 (- (string-length s) 1))))
+
 (define (wrap . items)
   (string-append "BEGIN:VCALENDAR\r\n" (apply string-append items) "END:VCALENDAR\r\n"))
 
@@ -81,6 +85,10 @@
                   (repeat n "20260102T100000Z,") "20260102T100000Z\r\nRDATE:" (repeat n "20260103T100000Z,")
                   "20260103T100000Z\r\nEND:VEVENT\r\n"))
     3000)
+  (check-linear "distinct parts in a rule"
+    (lambda (n) (wrap "BEGIN:VEVENT\r\nDTSTART:20260101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2"
+                  (numbered n (lambda (i) (format ";X-~a=1" i))) "\r\nEND:VEVENT\r\n"))
+    4000)
   (check-linear "a long list in a rule"
     (lambda (n) (wrap "BEGIN:VEVENT\r\nDTSTART:20260101T100000Z\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=" (repeat n "1,")
                   "2\r\nEND:VEVENT\r\n"))
@@ -88,6 +96,73 @@
 
 (define (expansion-ends rule start span-start span-end)
   (length (ical-occurrences (event start (string-append "RRULE:" rule)) span-start span-end utc)))
+
+;; Bytes rather than time, which a loaded machine stretches.
+(define (megabytes thunk)
+  (let ([before (statistics)])
+    (thunk)
+    (quotient (sstats-bytes (sstats-difference (statistics) before)) 1000000)))
+
+(define (check-allocates limit name thunk)
+  (let ([used (megabytes thunk)])
+    (check-equal? (list name 'within limit) (list name 'within (max used limit)))))
+
+(define (first-of cal from to n)
+  (let ([next (ical-occurrence-generator cal from to utc)])
+    (do ([i 0 (+ i 1)]) ((= i n)) (next))))
+
+(define (second-of-2026) (make-plain-date-time 2026 1 1 0 0 1))
+
+(test "repeated BY values cost no more than one of each"
+  (for-each
+    (lambda (rule)
+      (check-allocates 20 (substring rule 0 30)
+        (lambda () (expansion-ends rule "DTSTART:20260101T000000Z" (from 2026) (make-plain-date 2026 1 2)))))
+    (list (string-append "FREQ=DAILY;COUNT=2;BYHOUR=" (repeat 300 "1,") "1;BYMINUTE=" (repeat 300 "1,")
+            "1;BYSECOND=" (repeat 300 "1,") "1")
+          (string-append "FREQ=HOURLY;COUNT=2;BYMINUTE=" (repeat 1000 "1,") "1;BYSECOND=" (repeat 1000 "1,") "1")
+          (string-append "FREQ=YEARLY;COUNT=2;BYMONTH=" (repeat 2000 "1,") "1;BYMONTHDAY=" (repeat 2000 "1,") "1")
+          (string-append "FREQ=YEARLY;COUNT=2;BYWEEKNO=" (repeat 2000 "1,") "1;BYDAY=" (repeat 2000 "MO,") "MO")
+          (string-append "FREQ=MONTHLY;COUNT=2;BYDAY=" (repeat 2000 "MO,") "MO;BYSETPOS=" (repeat 2000 "1,") "1"))))
+
+(define (many n . content)
+  (car (ical-read (wrap (numbered n (lambda (i)
+                                      (apply string-append "BEGIN:VEVENT\r\n"
+                                        (append (map (lambda (l) (string-append l "\r\n")) content)
+                                          (list "END:VEVENT\r\n")))))))))
+
+(test "many series cost little each, whatever their times of day"
+  (for-each
+    (lambda (rule)
+      (let ([cal (many 200 "DTSTART:20260101T000000Z" (string-append "RRULE:" rule))])
+        (check-allocates 60 rule (lambda () (ical-occurrences cal (from 2026) (second-of-2026) utc)))))
+    (list "FREQ=SECONDLY"
+          "FREQ=SECONDLY;COUNT=1000000"
+          "FREQ=MINUTELY;BYSECOND=0,1,2,3,4,5,6,7,8,9"
+          (string-append "FREQ=DAILY;BYHOUR=" (comma-range 24) ";BYMINUTE=" (comma-range 60)
+            ";BYSECOND=" (comma-range 60)))))
+
+(test "an observance rule with times of day is not followed"
+  (let ([cal (car (ical-read
+                    (wrap "BEGIN:VTIMEZONE\r\nTZID:Busy\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n"
+                      "TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR="
+                      (comma-range 24) ";BYMINUTE=" (comma-range 60)
+                      "\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+                      "BEGIN:VEVENT\r\nDTSTART;TZID=Busy:20260105T100000\r\nEND:VEVENT\r\n")))])
+    (check-allocates 20 "vtimezone" (lambda () (ical-occurrences cal (from 2026) (from 2027) utc)))))
+
+(test "a series with a THISANDFUTURE override does not walk to the end of the query"
+  (for-each
+    (lambda (frequency count)
+      (let ([cal (car (ical-read
+                        (wrap "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20260101T000000Z\r\nRRULE:FREQ=" frequency
+                          "\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\n"
+                          "RECURRENCE-ID;RANGE=THISANDFUTURE:20260101T030000Z\r\nDTSTART:20260101T030000Z\r\n"
+                          "END:VEVENT\r\n")))])
+        (check-allocates 100 frequency
+          (lambda () (first-of cal (from 2026) (make-plain-date 2027 1 1) count)))))
+    '("SECONDLY" "MINUTELY")
+    '(10900 200)))
 
 (test "rules made to be expensive end within their span"
   (for-each

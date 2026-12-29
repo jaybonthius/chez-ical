@@ -1,7 +1,4 @@
 ;;; -*- lexical-binding: t -*-
-;; Emacs's side of the comparison: each request line is a tab-separated
-;; rule request, answered with the starts Emacs computes.
-
 ;; Emacs 31's files use names that Emacs 30 keeps under cl-.
 (require 'cl-lib)
 (dolist (name '(incf decf))

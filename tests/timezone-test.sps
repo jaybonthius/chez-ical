@@ -86,6 +86,13 @@
     (start-in "Busy" (vtimezone "Busy" (observance "STANDARD" "19700101T000000" "+0100" "+0100" "RRULE:FREQ=SECONDLY"))
       "20260105T100000")))
 
+(test "an observance rule with times of day is not followed"
+  (check-equal? "2026-07-05T10:00+0100"
+    (start-in "Timed" (vtimezone "Timed"
+                        (observance "STANDARD" "19701025T030000" "+0200" "+0100")
+                        (observance "DAYLIGHT" "19700329T020000" "+0100" "+0200" "RRULE:FREQ=YEARLY;BYMONTH=3;BYHOUR=2"))
+      "20260705T100000")))
+
 (test "a definition without a usable observance is unknown"
   (check-equal? "2026-01-05T10:00"
     (start-in "Empty" (vtimezone "Empty" (list "BEGIN:STANDARD" "END:STANDARD")) "20260105T100000")))

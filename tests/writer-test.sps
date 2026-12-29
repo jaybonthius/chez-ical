@@ -145,3 +145,46 @@
   (check-raises assertion-violation? (ical-recur-count #f))
   (check-raises assertion-violation? (ical-occurrence-start '()))
   (check-raises assertion-violation? (ical-problem-line 1)))
+
+(define (rebuilt line value)
+  (let* ([old (cadr (ical-component-properties
+                      (car (ical-find-components (event line) "VEVENT"))))]
+         [new (make-ical-property (ical-property-name old) (ical-property-params old) value)]
+         [text (ical->string (make-ical-component "X" (list new) '()))])
+    (unfold (substring text (string-length "BEGIN:X\r\n") (- (string-length text) (string-length "END:X\r\n"))))))
+
+(test "TZID and VALUE follow the value of a property rebuilt with its old parameters"
+  (define zoned "DTSTART;TZID=Europe/Berlin;X-KEEP=1:20250101T090000")
+  (define (nine zone) (plain-date-time->zoned-date-time (make-plain-date-time 2025 3 1 9 0) zone))
+  (check-equal? "DTSTART;TZID=America/New_York;X-KEEP=1:20250301T090000\r\n" (rebuilt zoned (nine new-york)))
+  (check-equal? "DTSTART;X-KEEP=1:20250301T090000Z\r\n" (rebuilt zoned (nine utc)))
+  (check-equal? "DTSTART;X-KEEP=1:19700101T000000Z\r\n" (rebuilt zoned (make-instant 0 0)))
+  (check-equal? "DTSTART;X-KEEP=1;VALUE=DATE:20250301\r\n" (rebuilt zoned (make-plain-date 2025 3 1)))
+  (check-equal? "DTSTART;TZID=Europe/Berlin;X-KEEP=1:20250301T090000\r\n"
+    (rebuilt zoned (make-plain-date-time 2025 3 1 9 0)))
+  (check-equal? "DTSTART:20250301T090000\r\n"
+    (rebuilt "DTSTART;VALUE=DATE:20250101" (make-plain-date-time 2025 3 1 9 0)))
+  (check-equal? "DTSTART;VALUE=DATE-TIME:20250301T090000\r\n"
+    (rebuilt "DTSTART;VALUE=DATE-TIME:20250101T000000" (make-plain-date-time 2025 3 1 9 0)))
+  (check-equal? "EXDATE:20250301T090000Z\r\n"
+    (rebuilt "EXDATE;TZID=Europe/Berlin:20250101T090000" (list (iso8601->instant "2025-03-01T09:00:00Z"))))
+  (check-equal? "RDATE;VALUE=PERIOD:20250301T090000Z/PT1H\r\n"
+    (rebuilt "RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20250101T090000/PT1H"
+      (list (make-ical-period (iso8601->instant "2025-03-01T09:00:00Z") (span [hours 1])))))
+  (check-equal? "RDATE:20250301T090000Z\r\n"
+    (rebuilt "RDATE;VALUE=PERIOD:20250101T090000Z/PT1H" (list (iso8601->instant "2025-03-01T09:00:00Z"))))
+  (check-raises assertion-violation?
+    (rebuilt "EXDATE;TZID=Europe/Berlin:20250101T090000"
+      (list (make-plain-date-time 2025 3 1 9 0) (iso8601->instant "2025-03-01T09:00:00Z")))))
+
+(define (who-raises thunk)
+  (guard (c [(and (assertion-violation? c) (who-condition? c)) (condition-who c)])
+    (thunk)
+    'nothing))
+
+(test "a component change checks what it adds"
+  (let ([e (make-ical-component "VEVENT" '() (list (make-ical-component "VALARM" '() '())))])
+    (check-equal? 'ical-add-property (who-raises (lambda () (ical-add-property e "x"))))
+    (check-equal? 'ical-add-component (who-raises (lambda () (ical-add-component e 5))))
+    (check-equal? 'ical-replace-component
+      (who-raises (lambda () (ical-replace-component e (car (ical-component-components e)) #f))))))

@@ -1,4 +1,3 @@
-;;; Rule parts together, where implementations part most often.
 (import (chezscheme) (datetime) (ical) (test) (helpers))
 
 (define (instances start rule n)

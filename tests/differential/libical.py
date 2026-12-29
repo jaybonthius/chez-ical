@@ -1,8 +1,3 @@
-"""Answers each request line "rule, start, limit, kind" with libical's instances.
-
-A process of its own, since a rule libical rejects can abort it.
-"""
-
 import ctypes
 import sys
 

@@ -7,11 +7,9 @@
   (define berlin (time-zone "Europe/Berlin"))
   (define new-york (time-zone "America/New_York"))
 
-  ;; CRLF-terminated content lines as one string.
   (define (lines . items)
     (apply string-append (map (lambda (s) (string-append s "\r\n")) items)))
 
-  ;; A calendar holding the given content lines.
   (define (calendar . items)
     (car (ical-read (apply lines "BEGIN:VCALENDAR" (append items (list "END:VCALENDAR"))))))
 
@@ -34,7 +32,6 @@
            (string-append (time-string (ical-occurrence-start o)) " " (time-string (ical-occurrence-end o))))
       occurrences))
 
-  ;; The starts of the event's instances from from to to, as local times.
   (define (starts cal from to zone)
     (map (lambda (o) (time-string (ical-occurrence-start o)))
       (ical-occurrences cal from to zone))))

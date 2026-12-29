@@ -176,7 +176,6 @@
          (loop (fx- i 1) i (cons (substring s (fx+ i 1) end) parts))]
         [else (loop (fx- i 1) end parts)])))
 
-  ;; An escape that section 3.3.11 does not know stays as written.
   (define (parse-text s separator)
     (let ([n (string-length s)])
       (let loop ([i 0] [start 0] [chunks '()] [parts '()])
@@ -274,7 +273,8 @@
       [else #f]))
 
   (define (parse-recur s)
-    (let loop ([parts (split-on s #\;)] [seen '()] [fields '()] [other '()])
+    (define seen (make-hashtable string-hash string=?))
+    (let loop ([parts (split-on s #\;)] [fields '()] [other '()])
       (define (field key default) (cond [(assq key fields) => cdr] [else default]))
       (cond
         [(null? parts)
@@ -288,7 +288,7 @@
                 (field 'by-second '()) (field 'by-minute '()) (field 'by-hour '()) (field 'by-day '())
                 (field 'by-month-day '()) (field 'by-year-day '()) (field 'by-week-number '())
                 (field 'by-month '()) (field 'by-set-position '()) (field 'week-start 1) (reverse other))]))]
-        [(string=? (car parts) "") (loop (cdr parts) seen fields other)]
+        [(string=? (car parts) "") (loop (cdr parts) fields other)]
         [else
          (let* ([part (car parts)]
                 [equals (let scan ([i 0])
@@ -302,14 +302,14 @@
                       [text (substring part (fx+ equals 1) (string-length part))])
                  (define (keep name value)
                    (if value
-                       (loop (cdr parts) (cons key seen) (cons (cons name value) fields) other)
+                       (loop (cdr parts) (cons (cons name value) fields) other)
                        (format "a bad ~a" key)))
                  (define (positive limit)
                    (let ([v (digits text 0 (string-length text))])
                      (and v (fx<= 1 v limit) v)))
-                 (if (member key seen)
+                 (if (hashtable-ref seen key #f)
                      (format "~a twice" key)
-                     (case key
+                     (case (begin (hashtable-set! seen key #t) key)
                        [("FREQ")
                         (keep 'frequency
                           (case (string-upcase text)
@@ -335,7 +335,7 @@
                        [("WKST")
                         (keep 'week-start
                           (let ([d (parse-weekday text)]) (and d (fx= (car d) 0) (cdr d))))]
-                       [else (loop (cdr parts) (cons key seen) fields (cons (cons key text) other))])))))])))
+                       [else (loop (cdr parts) fields (cons (cons key text) other))])))))])))
 
   ;; #f means the text is not of the type, so FALSE is the symbol false until
   ;; decode-value.
@@ -520,7 +520,14 @@
       (numbers! "BYSETPOS" (ical-recur-by-set-position r))
       (unless (eqv? (ical-recur-week-start r) 1)
         (part! "WKST" (vector-ref weekday-names (fx- (ical-recur-week-start r) 1))))
-      (for-each (lambda (p) (part! (car p) (cdr p))) (ical-recur-other r))
+      (for-each (lambda (p)
+                  (let ([key (car p)] [text (cdr p)])
+                    (unless (token? key) (assertion-violationf who "~s is not the name of a rule part" key))
+                    (check-line who text)
+                    (when (memv #\; (string->list text))
+                      (assertion-violationf who "~s holds a ;, which would start another part" text))
+                    (part! key text)))
+        (ical-recur-other r))
       (join (reverse parts) #\;)))
 
   (define (type-of who name declared value)
@@ -598,10 +605,13 @@
            (cons (string-upcase (car p)) (map string->immutable-string (cdr p))))
       params))
 
-  (define (with-param params name value)
+  (define (set-param params name value)
     (if (assoc name params)
-        params
+        (map (lambda (p) (if (string=? (car p) name) (list name value) p)) params)
         (append params (list (list name value)))))
+
+  (define (remove-param params name)
+    (remp (lambda (p) (string=? (car p) name)) params))
 
   ;; A reader can resolve only a name the database has, so a zone of another
   ;; name, such as a POSIX TZ string, is written as UTC.
@@ -618,7 +628,7 @@
     (let ([name (time-zone-name (zoned-date-time-time-zone value))])
       (if (utc-name? name)
           (values params (zoned-date-time-instant value))
-          (values (with-param params "TZID" name) (zoned-date-time->plain-date-time value)))))
+          (values (set-param params "TZID" name) (zoned-date-time->plain-date-time value)))))
 
   (define (unzone-value who params value)
     (cond
@@ -637,18 +647,42 @@
                (loop (cdr items) params (cons item out)))))]
       [else (values params value)]))
 
+  ;; A TZID left from an earlier value would move a wall time to another
+  ;; zone, or sit on a time that section 3.2.19 gives none.
+  (define (without-stale-tzid who params value)
+    (let* ([parts (lambda (x)
+                    (if (ical-period? x) (list (ical-period-start x) (ical-period-end x)) (list x)))]
+           [times (apply append (map parts (if (list? value) value (list value))))])
+      (cond
+        [(and (property-param params "TZID")
+              (exists (lambda (x) (or (instant? x) (plain-date? x) (and (ical-time? x) (ical-time-utc? x))))
+                times))
+         (when (exists plain-date-time? times)
+           (assertion-violationf who "~s mixes wall times and times that take no TZID" value))
+         (remove-param params "TZID")]
+        [else params])))
+
   (define (encode-value who name params value)
-    (let*-values ([(params value) (unzone-value who params value)])
+    (let*-values ([(params value) (unzone-value who params value)]
+                  [(params) (without-stale-tzid who params value)])
       (let* ([declared-name (property-param params "VALUE")]
              [declared (and declared-name (value-type-name declared-name))]
              [default (default-type name)])
+        ;; VALUE and ENCODING say how to read the text, so they follow the
+        ;; value; on a string they are the caller's word for what it is.
         (define (finish params type text)
-          (let* ([params (if (and type
-                                  (or (names-its-type? name)
-                                      (not (eq? type (or default 'text)))))
-                             (with-param params "VALUE" (type-name type))
-                             params)]
-                 [params (if (eq? type 'binary) (with-param params "ENCODING" "BASE64") params)])
+          (let* ([string? (string? (if (pair? value) (car value) value))]
+                 [params (cond
+                           [(and string? declared-name) params]
+                           [(and type (or (names-its-type? name) (not (eq? type (or default 'text)))))
+                            (set-param params "VALUE" (type-name type))]
+                           [(and declared-name (not (eq? declared type))) (remove-param params "VALUE")]
+                           [else params])]
+                 [params (cond
+                           [(eq? type 'binary) (set-param params "ENCODING" "BASE64")]
+                           [(and (not string?) (equal? (property-param params "ENCODING") "BASE64"))
+                            (remove-param params "ENCODING")]
+                           [else params])])
             (values params text value)))
         (cond
           [(string=? name "GEO")
@@ -705,8 +739,32 @@
     (unless (plain-time? time) (assertion-violationf 'make-ical-time "~s is not a plain time" time))
     (%make-ical-time time (and utc? #t)))
 
-  ;; (make-ical-recur parts) with parts an association list of rule parts
-  ;; named as the record's accessors, such as ((frequency . weekly) (interval . 2)).
+  (define (rule-part-value? name value)
+    (define (within low high)
+      (lambda (x) (and (fixnum? x) (fx<= low x high))))
+    (define (ordinal high)
+      (lambda (x) (or ((within 1 high) x) ((within (fx- 0 high) -1) x))))
+    (define (list-of item?)
+      (lambda (x) (and (list? x) (for-all item? x))))
+    (define valid?
+      (case name
+        [(frequency) (lambda (x) (memq x '(secondly minutely hourly daily weekly monthly yearly)))]
+        [(until) (lambda (x) (or (not x) (plain-date? x) (plain-date-time? x) (instant? x)))]
+        [(count) (lambda (x) (or (not x) ((within 1 1000000000) x)))]
+        [(interval) (within 1 1000000000)]
+        [(by-second) (list-of (within 0 60))]
+        [(by-minute) (list-of (within 0 59))]
+        [(by-hour) (list-of (within 0 23))]
+        [(by-day) (list-of (lambda (x) (and (pair? x) ((within -53 53) (car x)) ((within 1 7) (cdr x)))))]
+        [(by-month-day) (list-of (ordinal 31))]
+        [(by-year-day) (list-of (ordinal 366))]
+        [(by-week-number) (list-of (ordinal 53))]
+        [(by-month) (list-of (within 1 12))]
+        [(by-set-position) (list-of (ordinal 366))]
+        [(week-start) (within 1 7)]
+        [else (list-of (lambda (x) (and (pair? x) (string? (car x)) (string? (cdr x)))))]))
+    (valid? value))
+
   (define (make-ical-recur parts)
     (define who 'make-ical-recur)
     (define names
@@ -714,14 +772,17 @@
         by-week-number by-month by-set-position week-start other))
     (unless (and (list? parts) (for-all (lambda (p) (and (pair? p) (memq (car p) names))) parts))
       (assertion-violationf who "~s is not a list of rule parts" parts))
+    (for-each (lambda (p)
+                (unless (rule-part-value? (car p) (cdr p))
+                  (assertion-violationf who "~s is not a value of ~s" (cdr p) (car p))))
+      parts)
     (let* ([field (lambda (key default) (cond [(assq key parts) => cdr] [else default]))]
            [rule (%make-ical-recur (field 'frequency #f) (field 'until #f) (field 'count #f)
                    (field 'interval 1) (field 'by-second '()) (field 'by-minute '()) (field 'by-hour '())
                    (field 'by-day '()) (field 'by-month-day '()) (field 'by-year-day '())
                    (field 'by-week-number '()) (field 'by-month '()) (field 'by-set-position '())
                    (field 'week-start 1) (field 'other '()))])
-      (unless (memq (ical-recur-frequency rule) '(secondly minutely hourly daily weekly monthly yearly))
-        (assertion-violationf who "~s is not a frequency" (ical-recur-frequency rule)))
+      (unless (ical-recur-frequency rule) (assertion-violationf who "~s has no frequency" parts))
       (let ([read-back (parse-recur (format-recur who rule))])
         (when (string? read-back) (assertion-violationf who "~a in ~s" read-back parts))
         (unless (equal? read-back rule)

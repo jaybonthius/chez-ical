@@ -205,6 +205,10 @@
               "EXDATE;VALUE=DATE:20260106")
       (from 2026 1 1) (from 2026 2 1) berlin)))
 
+(test "EXDATE applies to DTSTART with no RRULE or RDATE"
+  (check-equal? '()
+    (starts (event "DTSTART;VALUE=DATE:20260105" "EXDATE;VALUE=DATE:20260105") (from 2026 1 1) (from 2026 2 1) utc)))
+
 (test "EXDATE of DTSTART"
   (check-equal? '("2026-01-06")
     (starts (event "DTSTART;VALUE=DATE:20260105" "RRULE:FREQ=DAILY;COUNT=2" "EXDATE;VALUE=DATE:20260105")
@@ -347,3 +351,31 @@
   (check-raises assertion-violation? (ical-occurrences (event) (from 2026 1 2) (from 2026 1 1) utc))
   (check-raises assertion-violation? (ical-occurrences (event) "2026" (from 2026 1 1) utc))
   (check-raises assertion-violation? (ical-occurrences (event) (from 2026 1 1) (from 2026 1 2) "UTC")))
+
+(test "two walls of one day that name one instant are listed once"
+  (check-equal? '("2025-03-29T02:00+0100" "2025-03-29T03:00+0100" "2025-03-30T03:00+0200" "2025-03-31T02:00+0200")
+    (starts (event "DTSTART;TZID=Europe/Berlin:20250329T020000" "RRULE:FREQ=DAILY;BYHOUR=2,3;COUNT=5")
+      (from 2025 3 1) (from 2025 5 1) berlin)))
+
+(test "RANGE means this and future only when it says so"
+  (define (moved range)
+    (starts (apply series (override (string-append "RECURRENCE-ID;TZID=Europe/Berlin" range ":20260119T100000")
+                             "m" "DTSTART;TZID=Europe/Berlin:20260119T150000"))
+      (from 2026 1 19) (from 2026 2 1) berlin))
+  (check-equal? '("2026-01-19T15:00+0100" "2026-01-26T10:00+0100") (moved ";RANGE=THISANDPRIOR"))
+  (check-equal? '("2026-01-19T15:00+0100" "2026-01-26T15:00+0100") (moved ";RANGE=thisandfuture")))
+
+(test "a sub-daily rule on a date start is reported"
+  (let ([cal (event "DTSTART;VALUE=DATE:20260105" "RRULE:FREQ=HOURLY")])
+    (check-equal? '((5 "RRULE"))
+      (map (lambda (p) (list (ical-problem-line p) (ical-problem-name p))) (ical-problems cal))))
+  (check-equal? '() (ical-problems (event "DTSTART;VALUE=DATE:20260105" "RRULE:FREQ=DAILY")))
+  (check-equal? '() (ical-problems (event "DTSTART:20260105T000000Z" "RRULE:FREQ=HOURLY"))))
+
+(test "a calendar scale other than the Gregorian is refused"
+  (let ([cal (calendar "CALSCALE:HEBREW" "BEGIN:VEVENT" "UID:s" "DTSTART;VALUE=DATE:20260105" "RRULE:FREQ=YEARLY" "END:VEVENT")])
+    (check-raises ical-unsupported-error? (ical-occurrences cal (from 2026 1 1) (from 2027 1 1) utc))
+    (check-raises ical-unsupported-error? (ical-split-series cal "s" (make-plain-date 2027 1 5) "t")))
+  (check-equal? '("2026-01-05")
+    (starts (calendar "CALSCALE:gregorian" "BEGIN:VEVENT" "DTSTART;VALUE=DATE:20260105" "END:VEVENT")
+      (from 2026 1 1) (from 2027 1 1) utc)))

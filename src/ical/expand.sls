@@ -12,18 +12,8 @@
             (immutable seconds occurrence-seconds)
             (immutable end-seconds occurrence-end-seconds)))
 
-  ;; Record accessors check their argument only below optimize-level 3;
-  ;; these check it at every level.
-  (define-syntax define-checked-accessors
-    (syntax-rules ()
-      [(_ (name raw) ...)
-       (begin
-         (define (name x)
-           (unless (ical-occurrence? x) (assertion-violationf 'name "~s is not an occurrence" x))
-           (raw x))
-         ...)]))
-
-  (define-checked-accessors (ical-occurrence-component %component) (ical-occurrence-calendar %calendar)
+  (define-checked-accessors ical-occurrence?
+    (ical-occurrence-component %component) (ical-occurrence-calendar %calendar)
     (ical-occurrence-start %start) (ical-occurrence-end %end)
     (ical-occurrence-recurrence-id %recurrence-id) (ical-occurrence-tzid %tzid))
 
@@ -170,7 +160,7 @@
           (let* ([p (component-property component "RECURRENCE-ID")]
                  [rid (property-point zones p)]
                  [own (component-start zones component)])
-            (if (and rid own (property-param (ical-property-params p) "RANGE"))
+            (if (and rid own (this-and-future? component))
                 (cons (make-range (point-id start rid)
                         (fx- (point-series-wall start own) (point-series-wall start rid))
                         component
@@ -185,42 +175,17 @@
           (loop (cdr ranges) (car ranges))
           found)))
 
-  (define (exclusions zones master start)
-    (let ([ids (make-eqv-hashtable)] [dates (make-eqv-hashtable)])
-      (for-each
-        (lambda (p)
-          (let ([value (ical-property-value p)]
-                [tzid (property-param (ical-property-params p) "TZID")])
-            (when (list? value)
-              (for-each
-                (lambda (v)
-                  (let ([point (value-point zones v tzid)])
-                    (when point
-                      (if (and (eq? (point-kind point) 'date) (not (eq? (point-kind start) 'date)))
-                          (hashtable-set! dates (fxdiv (point-wall point) 86400) #t)
-                          (hashtable-set! ids (point-id start point) #t)))))
-                value))))
-        (component-all master "EXDATE"))
-      (values ids dates)))
-
   (define (series-streams query calendar zones master start overridden ranges)
     (let*-values ([(spec) (component-end-spec zones master start)]
-                  [(excluded excluded-dates) (exclusions zones master start)]
+                  [(excluded) (exclusions zones master start)]
                   [(tzid) (point-tzid start)]
                   [(from) (query-from query)]
                   [(to) (query-to query)])
-      ;; Two rules, or a rule and RDATE, may give one instance, which section
-      ;; 3.8.5.3 lists once.
+      ;; Two rules, a rule and RDATE, or two wall times at a clock change may
+      ;; give one instance, which section 3.8.5.3 lists once.
       (define given (make-eqv-hashtable))
-      ;; A rule below DAILY gives two walls one instant at a clock change.
-      (define several?
-        (or (pair? (component-all master "RDATE"))
-            (let ([rules (rule-values master start)])
-              (or (and (pair? rules) (pair? (cdr rules)))
-                  (exists (lambda (r) (memq (ical-recur-frequency r) '(secondly minutely hourly))) rules)))))
       (define (wanted? id wall)
-        (not (or (hashtable-ref excluded id #f)
-                 (hashtable-ref excluded-dates (fxdiv wall 86400) #f)
+        (not (or (excluded? excluded id wall)
                  (hashtable-ref overridden id #f)
                  (hashtable-ref given id #f))))
       (define (instance point point-spec range)
@@ -228,7 +193,7 @@
                [id (point-id start point)])
           (and (wanted? id wall)
                (begin
-                 (when several? (hashtable-set! given id #t))
+                 (hashtable-set! given id #t)
                  (if range
                      (occurrence query (range-component range) calendar (range-spec range)
                        (make-point (point-kind start) (fx+ wall (range-delta range)) (point-zone start) tzid)
@@ -256,20 +221,40 @@
                           out)))
                   '() (component-all master "RDATE"))])
           (list-stream (list-sort occurrence<? items))))
-      ;; The series' offset at an instant, and the change of it within a day.
       (define (offset-at seconds)
         (if (eq? (point-kind start) 'zoned)
             (zone-offset (point-zone start) seconds)
             (time-zone-offset (query-viewer query) (make-instant seconds 0))))
+      (define (offsets-near seconds)
+        (let ([a (offset-at (fx- seconds 86400))]
+              [b (offset-at seconds)]
+              [c (offset-at (fx+ seconds 86400))])
+          (values (fxmin a b c) (fxmax a b c))))
+      (define (least-offset seconds)
+        (let-values ([(least greatest) (offsets-near seconds)]) least))
+      (define (greatest-offset seconds)
+        (let-values ([(least greatest) (offsets-near seconds)]) greatest))
       (define (clock-change seconds)
-        (let ([here (offset-at seconds)])
-          (fxmax (fxabs (fx- (offset-at (fx+ seconds 86400)) here))
-                 (fxabs (fx- here (offset-at (fx- seconds 86400)))))))
+        (let-values ([(least greatest) (offsets-near seconds)]) (fx- greatest least)))
+      (define (least-wall id)
+        (if (eq? (point-kind start) 'zoned) (fx+ id (least-offset id)) id))
+      (define (greatest-wall id)
+        (if (eq? (point-kind start) 'zoned) (fx+ id (greatest-offset id)) id))
       (define (rule-part rule range after before)
         (let* ([delta (if range (range-delta range) 0)]
                [reach (spec-reach (if range (range-spec range) spec))]
-               [low (fx- (fx+ from (offset-at from)) (fx+ (clock-change from) (fx+ reach (fx+ delta 1))))]
-               [high (fx+ (fx+ to (offset-at to)) (fx- (fx+ (clock-change to) 1) delta))]
+               ;; A long instance may have started before a clock change that
+               ;; came before the query, so both ends of its reach count.
+               ;; Of two walls that name one instant, the first must be seen
+               ;; though only the second reaches the query, as it is the one
+               ;; listed: so the walk starts a clock change earlier.
+               [low (fx- (fx+ (fx- from reach) (fxmin (least-offset (fx- from reach)) (least-offset from)))
+                         (fx+ (clock-change (fx- from (fx+ reach delta))) (fx+ delta 1)))]
+               [high (fx+ (fx+ to (greatest-offset to)) (fx- 1 delta))]
+               ;; Without the bounds of the range, a stream that has no more to
+               ;; give would walk to the end of the query to learn it.
+               [low (if after (fxmax low (fx- (least-wall after) 1)) low)]
+               [high (if before (fxmin high (fx+ (greatest-wall before) 1)) high)]
                [next (if rule
                          (rule-walls rule start low high)
                          (let ([items (list (point-wall start))])
@@ -311,9 +296,7 @@
               #f)))))
 
   (define (recurring? component)
-    (exists (lambda (p)
-              (let ([name (ical-property-name p)])
-                (or (string=? name "RRULE") (string=? name "RDATE"))))
+    (exists (lambda (p) (and (member (ical-property-name p) '("RRULE" "RDATE" "EXDATE")) #t))
       (ical-component-properties component)))
 
   (define (instantiable? component)
@@ -325,6 +308,7 @@
              (property-point zones (component-property component "DUE")))))
 
   (define (calendar-streams query calendar singles streams)
+    (check-calendar-scale 'ical-occurrences calendar)
     (let* ([zones (make-zones calendar)]
            [components
              (filter instantiable?

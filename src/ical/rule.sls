@@ -5,6 +5,23 @@
 
   (define last-day (days-from-civil 9999 12 31))
 
+  ;; A value given twice in a BY part must not multiply the work.
+  (define (distinct items)
+    (let ([seen (make-hashtable equal-hash equal?)])
+      (filter (lambda (x) (and (not (hashtable-ref seen x #f)) (begin (hashtable-set! seen x #t) #t)))
+        items)))
+
+  ;; A leap second is read as 59.
+  (define (without-repeats rule)
+    (%make-ical-recur (ical-recur-frequency rule) (ical-recur-until rule) (ical-recur-count rule)
+      (ical-recur-interval rule)
+      (distinct (map (lambda (s) (fxmin s 59)) (ical-recur-by-second rule)))
+      (distinct (ical-recur-by-minute rule)) (distinct (ical-recur-by-hour rule))
+      (distinct (ical-recur-by-day rule)) (distinct (ical-recur-by-month-day rule))
+      (distinct (ical-recur-by-year-day rule)) (distinct (ical-recur-by-week-number rule))
+      (distinct (ical-recur-by-month rule)) (distinct (ical-recur-by-set-position rule))
+      (ical-recur-week-start rule) (ical-recur-other rule)))
+
   (define (sorted-unique numbers)
     (let loop ([sorted (list-sort fx< numbers)] [out '()])
       (cond
@@ -151,42 +168,41 @@
                    (let ([i (ordinal->index n count)]) (if i (cons i out) out)))
         '() by-set-position)))
 
-  (define (combine hours minutes seconds)
-    (sorted-unique
-      (fold-left
-        (lambda (out h)
-          (fold-left (lambda (out m)
-                       (fold-left (lambda (out s) (cons (fx+ (fx* 3600 h) (fx+ (fx* 60 m) s)) out))
-                         out seconds))
-            out minutes))
-        '() hours)))
-
   (define (or-else items default) (if (null? items) (list default) items))
 
-  ;; A leap second is read as 59.
-  (define (clamp-seconds seconds) (map (lambda (s) (fxmin s 59)) seconds))
-
+  ;; Instances by index, so that a period costs the memory of its days and of
+  ;; each part's values, not of their product.
   (define-record-type chunk
     (sealed #t)
-    (fields days times selection))
+    (fields count ref))
 
-  (define (chunk-count c)
-    (cond
-      [(chunk-selection c) => vector-length]
-      [else (fx* (vector-length (chunk-days c)) (vector-length (chunk-times c)))]))
+  (define (vector-chunk v)
+    (make-chunk (vector-length v) (lambda (i) (vector-ref v i))))
 
-  (define (chunk-ref c i)
-    (let ([j (if (chunk-selection c) (vector-ref (chunk-selection c) i) i)]
-          [n (vector-length (chunk-times c))])
-      (fx+ (fx* 86400 (vector-ref (chunk-days c) (fxquotient j n)))
-           (vector-ref (chunk-times c) (fxremainder j n)))))
+  (define (product outer scale inner)
+    (let ([n (chunk-count inner)])
+      (make-chunk (fx* (vector-length outer) n)
+        (lambda (i)
+          (fx+ (fx* scale (vector-ref outer (fxquotient i n)))
+               ((chunk-ref inner) (fxremainder i n)))))))
+
+  (define (select chunk by-set-position)
+    (if (null? by-set-position)
+        chunk
+        (let ([kept (positions by-set-position (chunk-count chunk))])
+          (make-chunk (vector-length kept) (lambda (i) ((chunk-ref chunk) (vector-ref kept i)))))))
 
   (define (chunk-after c wall)
-    (let loop ([low 0] [high (chunk-count c)])
-      (if (fx= low high)
-          low
-          (let ([middle (fxquotient (fx+ low high) 2)])
-            (if (fx> (chunk-ref c middle) wall) (loop low middle) (loop (fx+ middle 1) high))))))
+    (let ([n (chunk-count c)])
+      (cond
+        ;; A walk toward a span passes most chunks whole.
+        [(or (fx= n 0) (fx<= ((chunk-ref c) (fx- n 1)) wall)) n]
+        [else
+         (let loop ([low 0] [high (fx- n 1)])
+           (if (fx= low high)
+               low
+               (let ([middle (fxquotient (fx+ low high) 2)])
+                 (if (fx> ((chunk-ref c) middle) wall) (loop low middle) (loop (fx+ middle 1) high)))))])))
 
   ;; The year of DTSTART's interval. With BYWEEKNO it is the week year, which
   ;; around New Year is not the calendar year of the date.
@@ -198,6 +214,8 @@
         [(fx>= day (first-week (fx+ year 1) (ical-recur-week-start rule))) (fx+ year 1)]
         [else year])))
 
+  ;; A source gives chunk k as its earliest possible wall time, a thunk that
+  ;; makes it and the k that follows, or #f past year 9999.
   (define (period-source rule start date?)
     (let*-values ([(start-day) (fxdiv start 86400)]
                   [(clock) (fxmod start 86400)]
@@ -205,121 +223,125 @@
       (define interval (ical-recur-interval rule))
       (define times
         (if date?
-            '#(0)
-            (combine (or-else (ical-recur-by-hour rule) (fxquotient clock 3600))
-              (or-else (ical-recur-by-minute rule) (fxremainder (fxquotient clock 60) 60))
-              (clamp-seconds (or-else (ical-recur-by-second rule) (fxremainder clock 60))))))
+            (vector-chunk '#(0))
+            (product (sorted-unique (or-else (ical-recur-by-hour rule) (fxquotient clock 3600))) 3600
+              (product (sorted-unique (or-else (ical-recur-by-minute rule) (fxremainder (fxquotient clock 60) 60))) 60
+                (vector-chunk (sorted-unique (or-else (ical-recur-by-second rule) (fxremainder clock 60))))))))
       (define (chunk days)
-        (let ([days (sorted-unique days)])
-          (make-chunk days times
-            (and (pair? (ical-recur-by-set-position rule))
-                 (positions (ical-recur-by-set-position rule)
-                   (fx* (vector-length days) (vector-length times)))))))
+        (select (product (sorted-unique days) 86400 times) (ical-recur-by-set-position rule)))
       (case (ical-recur-frequency rule)
         [(yearly)
          (lambda (k)
            (let ([y (fx+ (interval-year rule start-day) (fx* k interval))])
              (if (fx> y 9999)
-                 (values #f #f)
+                 (values #f #f #f)
                  ;; Week 1 may begin in the year before.
-                 (values (fx- (days-from-civil y 1 1) 4)
-                   (lambda () (chunk (yearly-days rule y start-day)))))))]
+                 (values (fx* 86400 (fx- (days-from-civil y 1 1) 4))
+                   (lambda () (chunk (yearly-days rule y start-day)))
+                   (fx+ k 1)))))]
         [(monthly)
          (lambda (k)
            (let* ([m (fx+ (fx* 12 year) (fx+ (fx- month 1) (fx* k interval)))]
                   [y (fxdiv m 12)]
                   [mm (fx+ (fxmod m 12) 1)])
              (if (fx> y 9999)
-                 (values #f #f)
-                 (values (days-from-civil y mm 1) (lambda () (chunk (monthly-days rule y mm start-day)))))))]
+                 (values #f #f #f)
+                 (values (fx* 86400 (days-from-civil y mm 1))
+                   (lambda () (chunk (monthly-days rule y mm start-day)))
+                   (fx+ k 1)))))]
         [(weekly)
          (let ([week-0 (fx- start-day (fxmod (fx- (weekday-from-days start-day) (ical-recur-week-start rule)) 7))])
            (lambda (k)
              (let ([week (fx+ week-0 (fx* 7 (fx* k interval)))])
                (if (fx> week last-day)
-                   (values #f #f)
-                   (values week (lambda () (chunk (weekly-days rule week start-day))))))))]
+                   (values #f #f #f)
+                   (values (fx* 86400 week) (lambda () (chunk (weekly-days rule week start-day))) (fx+ k 1))))))]
         [else
          (lambda (k)
            (let ([day (fx+ start-day (fx* k interval))])
              (if (fx> day last-day)
-                 (values #f #f)
-                 (values day (lambda () (chunk (if (day-matches? rule day #t) (list day) '())))))))])))
+                 (values #f #f #f)
+                 (values (fx* 86400 day)
+                   (lambda () (chunk (if (day-matches? rule day #t) (list day) '())))
+                   (fx+ k 1)))))])))
 
-  (define (day-source rule start)
+  ;; Below DAILY a chunk is one hour from DTSTART's, so that a series costs
+  ;; little memory however many instances a day holds.
+  (define (hour-source rule start)
     (let*-values ([(frequency) (ical-recur-frequency rule)]
                   [(interval) (ical-recur-interval rule)]
                   [(unit) (case frequency [(hourly) 3600] [(minutely) 60] [else 1])]
-                  [(per-day) (fxquotient 86400 unit)]
-                  [(start-day) (fxdiv start 86400)]
+                  [(per-hour) (fxquotient 3600 unit)]
+                  [(start-hour) (fxdiv start 3600)]
                   [(clock) (fxmod start 86400)]
                   [(first-period) (fxdiv start unit)])
-      (define (allows? items value) (or (null? items) (memv value items)))
-      (define allowed
-        (let loop ([i (fx- per-day 1)] [out '()])
-          (if (fx< i 0)
-              (list->vector out)
-              (let ([t (fx* i unit)])
-                (loop (fx- i 1)
-                  (if (and (allows? (ical-recur-by-hour rule) (fxquotient t 3600))
-                           (or (eq? frequency 'hourly)
-                               (allows? (ical-recur-by-minute rule) (fxremainder (fxquotient t 60) 60)))
-                           (or (not (eq? frequency 'secondly))
-                               (allows? (clamp-seconds (ical-recur-by-second rule)) (fxremainder t 60))))
-                      (cons i out)
-                      out))))))
-      (define allowed?
-        (let ([bits (make-bytevector per-day 0)])
-          (vector-for-each (lambda (i) (bytevector-u8-set! bits i 1)) allowed)
-          (lambda (i) (fx= (bytevector-u8-ref bits i) 1))))
-      (define offsets
-        (let ([all (case frequency
-                     [(hourly)
-                      (combine '(0) (or-else (ical-recur-by-minute rule) (fxremainder (fxquotient clock 60) 60))
-                        (clamp-seconds (or-else (ical-recur-by-second rule) (fxremainder clock 60))))]
-                     [(minutely)
-                      (combine '(0) '(0) (clamp-seconds (or-else (ical-recur-by-second rule) (fxremainder clock 60))))]
-                     [else (vector 0)])])
-          (if (null? (ical-recur-by-set-position rule))
-              all
-              (vector-map (lambda (i) (vector-ref all i))
-                (positions (ical-recur-by-set-position rule) (vector-length all))))))
-      (define (times-of residue)
-        (let ([periods
-                (if (fx< (fxquotient per-day interval) (vector-length allowed))
-                    (let loop ([i residue] [out '()])
-                      (if (fx>= i per-day)
-                          (reverse out)
-                          (loop (fx+ i interval) (if (allowed? i) (cons i out) out))))
-                    (filter (lambda (i) (fx= (fxmod i interval) residue)) (vector->list allowed)))])
-          (let* ([n (vector-length offsets)]
-                 [out (make-vector (fx* n (length periods)))])
-            (let loop ([periods periods] [k 0])
-              (if (null? periods)
-                  out
-                  (let ([base (fx* unit (car periods))])
-                    (do ([j 0 (fx+ j 1)])
-                        ((fx= j n))
-                      (vector-set! out (fx+ k j) (fx+ base (vector-ref offsets j))))
-                    (loop (cdr periods) (fx+ k n))))))))
-      ;; Days whose first period falls at the same point of the interval
-      ;; share their times.
-      (define cache (make-eqv-hashtable))
-      (define (times day)
-        (let ([residue (fxmod (fx- first-period (fx* day per-day)) interval)])
-          (or (hashtable-ref cache residue #f)
-              (let ([out (times-of residue)])
-                (when (fx= (hashtable-size cache) 64) (hashtable-clear! cache))
-                (hashtable-set! cache residue out)
-                out))))
+      (define (allows? items value) (or (null? items) (and (memv value items) #t)))
+      (define (hour-allowed? h) (allows? (ical-recur-by-hour rule) h))
+      (define (next-allowed-hour h)
+        (cond [(or (fx= h 24) (hour-allowed? h)) h] [else (next-allowed-hour (fx+ h 1))]))
+      (define (period-allowed? i)
+        (case frequency
+          [(hourly) #t]
+          [(minutely) (allows? (ical-recur-by-minute rule) i)]
+          [else (and (allows? (ical-recur-by-minute rule) (fxquotient i 60))
+                     (allows? (ical-recur-by-second rule) (fxremainder i 60)))]))
+      (define within-period
+        (let ([seconds (lambda ()
+                         (vector-chunk (sorted-unique (or-else (ical-recur-by-second rule) (fxremainder clock 60)))))])
+          (select
+            (case frequency
+              [(hourly)
+               (product (sorted-unique (or-else (ical-recur-by-minute rule) (fxremainder (fxquotient clock 60) 60))) 60
+                 (seconds))]
+              [(minutely) (seconds)]
+              [else (vector-chunk '#(0))])
+            (ical-recur-by-set-position rule))))
+      ;; Every day's periods are congruent to first-period modulo this
+      ;; divisor, so a rule that allows none of those never matches.
+      (define reachable?
+        (let ([g (gcd interval (fx* 24 per-hour))])
+          (or (fx= g 1)
+              (let loop ([i (fxmod first-period g)])
+                (and (fx< i (fx* 24 per-hour))
+                     (or (and (hour-allowed? (fxquotient i per-hour)) (period-allowed? (fxremainder i per-hour)))
+                         (loop (fx+ i g))))))))
+      ;; Hours often share a residue.
+      (define periods
+        (let ([last-residue #f] [last '#()])
+          (lambda (residue)
+            (unless (eqv? residue last-residue)
+              (set! last-residue residue)
+              (set! last
+                (let loop ([i (fx+ residue (fx* interval (fxquotient (fx- (fx- per-hour 1) residue) interval)))]
+                           [out '()])
+                  (if (fx< i 0)
+                      (list->vector out)
+                      (loop (fx- i interval) (if (period-allowed? i) (cons (fx* unit i) out) out))))))
+            last)))
+      (define day-allowed?
+        (let ([last-day-seen #f] [allowed? #f])
+          (lambda (day)
+            (unless (eqv? day last-day-seen)
+              (set! last-day-seen day)
+              (set! allowed? (day-matches? rule day #t)))
+            allowed?)))
+      (define empty (vector-chunk '#()))
       (lambda (k)
-        (let ([day (fx+ start-day k)])
-          (if (or (fx> day last-day) (fx= (vector-length offsets) 0) (fx= (vector-length allowed) 0))
-              (values #f #f)
-              (values day
-                (lambda ()
-                  (let ([t (if (day-matches? rule day #t) (times day) '#())])
-                    (make-chunk (if (fx= (vector-length t) 0) '#() (vector day)) t #f)))))))))
+        (let* ([hour (fx+ start-hour k)]
+               [day (fxdiv hour 24)]
+               [residue (fxmod (fx- first-period (fx* hour per-hour)) interval)])
+          (define (skip-to later)
+            (values (fx* 3600 hour) (lambda () empty) (fx+ k (fx- later hour))))
+          (cond
+            [(or (fx> day last-day) (fx= (chunk-count within-period) 0) (not reachable?)) (values #f #f #f)]
+            [(fx>= residue per-hour) (skip-to (fx+ hour (fxquotient residue per-hour)))]
+            [(not (day-allowed? day)) (skip-to (fx* 24 (fx+ day 1)))]
+            [(not (hour-allowed? (fxmod hour 24)))
+             (skip-to (fx+ (fx* 24 day) (next-allowed-hour (fxmod hour 24))))]
+            [else
+             (values (fx* 3600 hour)
+               (lambda () (product (vector hour) 3600 (product (periods residue) 1 within-period)))
+               (fx+ k 1))])))))
 
   (define (period-near rule start wall)
     (let*-values ([(start-day) (fxdiv start 86400)]
@@ -333,14 +355,15 @@
                  [(monthly) (fxdiv (fx+ (fx* 12 (fx- to-year year)) (fx- to-month month)) interval)]
                  [(weekly) (fxdiv (fxdiv (fx- day start-day) 7) interval)]
                  [(daily) (fxdiv (fx- day start-day) interval)]
-                 [else (fx- day start-day)])
+                 [else (fx- (fxdiv wall 3600) (fxdiv start 3600))])
             1)))))
 
   ;; Start, low, high and until, the last wall time an instance may have, are
   ;; wall seconds.
-  (define (rule-stream rule start date? low high until)
-    (let* ([source (if (memq (ical-recur-frequency rule) '(secondly minutely hourly))
-                       (day-source rule start)
+  (define (rule-stream given start date? low high until)
+    (let* ([rule (without-repeats given)]
+           [source (if (memq (ical-recur-frequency rule) '(secondly minutely hourly))
+                       (hour-source rule start)
                        (period-source rule start date?))]
            [end (fxmin (fx* 86400 (fx+ last-day 1)) high (if until (fx+ until 1) (greatest-fixnum)))]
            [remaining (if (ical-recur-count rule) (fx- (ical-recur-count rule) 1) (greatest-fixnum))]
@@ -354,11 +377,11 @@
         (set! done? #t)
         #f)
       (define (next-chunk!)
-        (let-values ([(day make) (source k)])
-          (if (or (not day) (fx>= (fx* 86400 day) end))
+        (let-values ([(first make after) (source k)])
+          (if (or (not first) (fx>= first end))
               (finish!)
               (begin
-                (set! k (fx+ k 1))
+                (set! k after)
                 (let* ([c (make)]
                        [past-start (chunk-after c start)]
                        [from (fxmax past-start (chunk-after c (fx- low 1)))])
@@ -378,7 +401,7 @@
              [else (next)])]
           [(fx<= remaining 0) (finish!)]
           [(and current (fx< index count))
-           (let ([wall (chunk-ref current index)])
+           (let ([wall ((chunk-ref current) index)])
              (set! index (fx+ index 1))
              (set! remaining (fx- remaining 1))
              (if (fx>= wall end) (finish!) wall))]

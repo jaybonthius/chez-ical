@@ -27,8 +27,8 @@
           ical-problems ical-problem? ical-problem-line ical-problem-name ical-problem-message
           ical-error? ical-not-calendar-error? ical-not-calendar-error-line
           ical-unsupported-error?)
-  (import (chezscheme) (ical data) (ical values) (ical read) (ical write) (ical zone) (ical expand)
-    (ical split))
+  (import (chezscheme) (only (datetime) plain-date?) (ical data) (ical values) (ical read) (ical write)
+    (ical zone) (ical expand) (ical split))
 
   ;; (ical-recur [frequency 'weekly] [interval 2] [by-day '((0 . 1))])
   ;; names each part it sets, so a misspelt one fails where the form is
@@ -65,6 +65,9 @@
   (define (check-name who x)
     (unless (string? x) (assertion-violationf who "~s is not a name" x)))
 
+  (define (check-property who x)
+    (unless (ical-property? x) (assertion-violationf who "~s is not a property" x)))
+
   (define (ical-find-properties component name)
     (check-component 'ical-find-properties component)
     (check-name 'ical-find-properties name)
@@ -88,20 +91,16 @@
          (if p (ical-property-value p) default))]))
 
   (define (ical-property-param property name)
-    (unless (ical-property? property)
-      (assertion-violationf 'ical-property-param "~s is not a property" property))
+    (check-property 'ical-property-param property)
     (check-name 'ical-property-param name)
     (property-param (ical-property-params property) (string-upcase name)))
 
   (define (rebuild component properties components)
     (make-ical-component (ical-component-name component) properties components))
 
-  ;; The property takes the place of the first of its name, and any others of
-  ;; that name go; with none it is added at the end.
   (define (ical-set-property component property)
     (check-component 'ical-set-property component)
-    (unless (ical-property? property)
-      (assertion-violationf 'ical-set-property "~s is not a property" property))
+    (check-property 'ical-set-property property)
     (let loop ([rest (ical-component-properties component)] [out '()] [placed? #f])
       (cond
         [(null? rest)
@@ -113,6 +112,7 @@
 
   (define (ical-add-property component property)
     (check-component 'ical-add-property component)
+    (check-property 'ical-add-property property)
     (rebuild component (append (ical-component-properties component) (list property))
       (ical-component-components component)))
 
@@ -125,6 +125,7 @@
 
   (define (ical-add-component component child)
     (check-component 'ical-add-component component)
+    (check-component 'ical-add-component child)
     (rebuild component (ical-component-properties component)
       (append (ical-component-components component) (list child))))
 
@@ -137,10 +138,22 @@
 
   (define (ical-replace-component component old new)
     (check-component 'ical-replace-component component)
+    (check-component 'ical-replace-component new)
     (unless (memq old (ical-component-components component))
       (assertion-violationf 'ical-replace-component "~s is not a component of ~s" old component))
     (rebuild component (ical-component-properties component)
       (map (lambda (c) (if (eq? c old) new c)) (ical-component-components component))))
+
+  ;; Expansion drops such a rule, which section 3.3.10 does not allow with a
+  ;; date start.
+  (define (dropped-rules component)
+    (if (plain-date? (ical-value component "DTSTART"))
+        (filter (lambda (p)
+                  (let ([rule (ical-property-value p)])
+                    (and (ical-recur? rule)
+                         (memq (ical-recur-frequency rule) '(secondly minutely hourly)))))
+          (ical-find-properties component "RRULE"))
+        '()))
 
   (define (ical-problems component)
     (check-component 'ical-problems component)
@@ -149,11 +162,13 @@
           (reverse out)
           (let* ([c (car pending)]
                  [out (fold-left (lambda (out p) (cons p out)) out (%ical-component-problems c))]
+                 [report (lambda (out property message)
+                           (cons (%make-ical-problem (%ical-property-line property) (ical-property-name property)
+                                   message)
+                             out))]
                  [out (fold-left (lambda (out p)
-                                   (if (%ical-property-problem p)
-                                       (cons (%make-ical-problem (%ical-property-line p) (ical-property-name p)
-                                               (%ical-property-problem p))
-                                         out)
-                                       out))
-                        out (ical-component-properties c))])
+                                   (if (%ical-property-problem p) (report out p (%ical-property-problem p)) out))
+                        out (ical-component-properties c))]
+                 [out (fold-left (lambda (out p) (report out p "a rule below DAILY with a date start"))
+                        out (dropped-rules c))])
             (loop (append (ical-component-components c) (cdr pending)) out))))))

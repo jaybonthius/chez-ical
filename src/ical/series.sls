@@ -5,7 +5,8 @@
     property-point value-point point-value point-time
     component-all component-start
     component-end-spec end-spec-exact? end-spec-days end-spec-seconds nominal-spec exact-spec
-    instance-end rule-values rule-walls spec-reach utc-zone)
+    instance-end rule-values rule-walls spec-reach utc-zone exclusions excluded?
+    this-and-future? check-calendar-scale)
   (import (chezscheme) (datetime) (ical data) (ical values) (ical civil) (ical rule) (ical zone))
 
   (define (component-all component name)
@@ -164,6 +165,44 @@
         ;; A clock change can lengthen days on the calendar by up to a day.
         (fx+ (fx* 86400 (if (fx= (end-spec-days spec) 0) 0 (fx+ (end-spec-days spec) 1)))
              (end-spec-seconds spec))))
+
+  (define (this-and-future? component)
+    (let ([p (component-property component "RECURRENCE-ID")])
+      (and p
+           (let ([range (property-param (ical-property-params p) "RANGE")])
+             (and range (string-ci=? range "THISANDFUTURE"))))))
+
+  (define (check-calendar-scale who calendar)
+    (let ([scale (component-value calendar "CALSCALE")])
+      (when (and scale (not (and (string? scale) (string-ci=? scale "GREGORIAN"))))
+        (raise-unsupported who "a calendar scale other than the Gregorian" scale))))
+
+  (define-record-type exclusion-set
+    (sealed #t)
+    (fields ids dates))
+
+  (define (exclusions zones master start)
+    (let ([ids (make-eqv-hashtable)] [dates (make-eqv-hashtable)])
+      (for-each
+        (lambda (p)
+          (let ([value (ical-property-value p)]
+                [tzid (property-param (ical-property-params p) "TZID")])
+            (when (list? value)
+              (for-each
+                (lambda (v)
+                  (let ([point (value-point zones v tzid)])
+                    (when point
+                      (if (and (eq? (point-kind point) 'date) (not (eq? (point-kind start) 'date)))
+                          (hashtable-set! dates (fxdiv (point-wall point) 86400) #t)
+                          (hashtable-set! ids (point-id start point) #t)))))
+                value))))
+        (component-all master "EXDATE"))
+      (make-exclusion-set ids dates)))
+
+  ;; Wall is the instance's in series terms.
+  (define (excluded? set id wall)
+    (or (hashtable-contains? (exclusion-set-ids set) id)
+        (hashtable-contains? (exclusion-set-dates set) (fxdiv wall 86400))))
 
   (define (rule-values component start)
     (fold-right

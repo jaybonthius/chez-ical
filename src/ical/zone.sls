@@ -1,7 +1,7 @@
 #!chezscheme
 (library (ical zone)
   (export find-zone database-zone zone-wall->seconds zone-offset zone-zoned zone-name
-    wall->seconds-in seconds->wall-in ical-vtimezone)
+    wall->seconds-in ical-vtimezone)
   (import (chezscheme) (datetime) (ical data) (ical values) (ical civil) (ical rule))
 
   ;; Tz is #f for a zone the file defines, whose cache makes the record belong
@@ -40,7 +40,6 @@
                           (if (fx< i 0)
                               (reverse found)
                               (loop (fx- i 1) (if (char=? (string-ref tzid i) #\/) (cons i found) found))))])
-           ;; Slashes are listed from the last one back.
            (define (suffix parts)
              (and (fx>= (length slashes) parts)
                   (lookup (substring tzid (fx+ (list-ref slashes (fx- parts 1)) 1) (string-length tzid)))))
@@ -68,9 +67,12 @@
           [to (component-value component "TZOFFSETTO")])
       (and start (fixnum? from) (fixnum? to)
            (let* ([rule (component-value component "RRULE")]
-                  ;; Every producer's onsets are yearly; another frequency
-                  ;; could make billions of them.
-                  [rule (and (ical-recur? rule) (eq? (ical-recur-frequency rule) 'yearly) rule)]
+                  ;; Every producer's onsets are yearly, a few a year; another
+                  ;; frequency or times of day could make billions of them.
+                  [rule (and (ical-recur? rule) (eq? (ical-recur-frequency rule) 'yearly)
+                             (null? (ical-recur-by-hour rule)) (null? (ical-recur-by-minute rule))
+                             (null? (ical-recur-by-second rule))
+                             rule)]
                   [until (and rule (ical-recur-until rule))])
              (make-observance from to start rule
                (fold-left
@@ -216,9 +218,6 @@
 
   (define (wall->seconds-in tz wall)
     (instant-seconds (zoned-date-time-instant (plain-date-time->zoned-date-time (wall->date-time wall) tz))))
-
-  (define (seconds->wall-in tz seconds)
-    (fx+ seconds (time-zone-offset tz (make-instant seconds 0))))
 
   (define (changes tz low high)
     (let loop ([at (make-instant low 0)] [out '()])

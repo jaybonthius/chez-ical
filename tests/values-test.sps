@@ -77,3 +77,29 @@
   (check-raises assertion-violation? (make-ical-recur '((frequency . often))))
   (check-raises assertion-violation? (make-ical-recur '((frequency . daily) (by-hour . (25)))))
   (check-raises assertion-violation? (make-ical-recur '((frequency . daily) (colour . 1)))))
+
+(define (rule-refusal parts)
+  (guard (c [(and (assertion-violation? c) (who-condition? c)) (condition-who c)])
+    (make-ical-recur parts)
+    'accepted))
+
+(test "a bad part is refused by make-ical-recur"
+  (for-each
+    (lambda (part)
+      (check-equal? (list part 'make-ical-recur)
+        (list part (rule-refusal (list '(frequency . monthly) part)))))
+    '((by-day . ((0 . 8))) (by-day . ((0 . 0))) (by-day . ((54 . 1))) (by-day . (1)) (by-day . 1)
+      (week-start . 9) (week-start . "MO") (by-month . ("a")) (by-month . (13)) (by-month-day . (0))
+      (by-year-day . (-367)) (by-week-number . (1.5)) (by-set-position . (0)) (by-second . (61))
+      (by-minute . (-1)) (count . -1) (count . "1") (interval . 0) (until . "tomorrow")
+      (other . (("A" . 1))) (other . ("A")))))
+
+(test "other parts cannot add lines or parts"
+  (for-each
+    (lambda (other)
+      (check-equal? (list other 'make-ical-recur)
+        (list other (rule-refusal (list '(frequency . daily) (list 'other other))))))
+    '(("X-A" . "1\r\nATTENDEE:mailto:evil@example.com") ("X-A" . "1;COUNT=1") ("X-A\r\n" . "1")
+      ("X-A=1;X-B" . "1") ("X-A" . "\x0;")))
+  (check-equal? '(("X-A" . "1,2"))
+    (ical-recur-other (make-ical-recur '((frequency . daily) (other ("X-A" . "1,2")))))))

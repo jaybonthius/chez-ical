@@ -1,9 +1,5 @@
-;;; The examples of RFC 5545 section 3.8.5.3, with errata 3883 applied. All
-;;; are in America/New_York.
 (import (chezscheme) (datetime) (ical) (test) (helpers))
 
-;; The first count instances from DTSTART on, as yyyymmdd, or with the time
-;; as yyyymmddThhmm when time? is true.
 (define (instances count time? . content)
   (let ([next (ical-occurrence-generator (apply event content)
                 (make-plain-date 1990 1 1) (make-plain-date 2050 1 1) new-york)])
@@ -16,7 +12,6 @@
                 (cons (if time? (string-append day "T" (substring s 11 13) (substring s 14 16)) day) out)))
             (reverse out))))))
 
-;; The days of one month, as (days 1997 9 2 3) for 2 and 3 September 1997.
 (define (days year month . ds)
   (map (lambda (d) (format "~4,'0d~2,'0d~2,'0d" year month d)) ds))
 
