@@ -7,9 +7,11 @@
 
   ;; A value given twice in a BY part must not multiply the work.
   (define (distinct items)
-    (let ([seen (make-hashtable equal-hash equal?)])
-      (filter (lambda (x) (and (not (hashtable-ref seen x #f)) (begin (hashtable-set! seen x #t) #t)))
-        items)))
+    (if (or (null? items) (null? (cdr items)))
+        items
+        (let ([seen (make-hashtable equal-hash equal?)])
+          (filter (lambda (x) (and (not (hashtable-ref seen x #f)) (begin (hashtable-set! seen x #t) #t)))
+            items))))
 
   ;; A leap second is read as 59.
   (define (without-repeats rule)
@@ -182,9 +184,13 @@
   (define (product outer scale inner)
     (let ([n (chunk-count inner)])
       (make-chunk (fx* (vector-length outer) n)
-        (lambda (i)
-          (fx+ (fx* scale (vector-ref outer (fxquotient i n)))
-               ((chunk-ref inner) (fxremainder i n)))))))
+        ;; One time of day, as nearly every rule has, needs no division.
+        (if (fx= n 1)
+            (let ([only ((chunk-ref inner) 0)])
+              (lambda (i) (fx+ (fx* scale (vector-ref outer i)) only)))
+            (lambda (i)
+              (fx+ (fx* scale (vector-ref outer (fxquotient i n)))
+                   ((chunk-ref inner) (fxremainder i n))))))))
 
   (define (select chunk by-set-position)
     (if (null? by-set-position)
