@@ -435,10 +435,10 @@
     (unless (ical-component? calendar) (assertion-violationf who "~s is not a component" calendar))
     (let ([zones (make-zones calendar)]
           [tzid (property-param (ical-property-params property) "TZID")])
-      (define (time value)
+      (define (value-time value)
         (let ([point (value-point zones value tzid)])
           (unless point (assertion-violationf who "~s is not a date or date-time" value))
           (point-time point
             (if (eq? (point-kind point) 'zoned) (point-seconds point (time-zone "UTC")) 0))))
       (let ([value (ical-property-value property)])
-        (if (list? value) (map time value) (time value))))))
+        (if (list? value) (map value-time value) (value-time value))))))
