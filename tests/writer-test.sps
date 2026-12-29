@@ -135,3 +135,10 @@
         ;; An unchanged file keeps every line.
         (check-equal? (list file (unfold (utf8->string bytes))) (list file (unfold (utf8->string out))))))
     (files)))
+
+(test "accessors check their argument"
+  (check-raises assertion-violation? (ical-component-name 5))
+  (check-raises assertion-violation? (ical-property-value "x"))
+  (check-raises assertion-violation? (ical-recur-count #f))
+  (check-raises assertion-violation? (ical-occurrence-start '()))
+  (check-raises assertion-violation? (ical-problem-line 1)))

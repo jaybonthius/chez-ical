@@ -25,33 +25,65 @@
   ;; them are equal.
   (define-record-type (ical-component %make-ical-component ical-component?)
     (sealed #t)
-    (fields name properties components (immutable problems %ical-component-problems)))
+    (fields (immutable name %component-name) (immutable properties %component-properties)
+            (immutable components %component-components) (immutable problems %ical-component-problems)))
 
   ;; Raw is the line as read, a string or, when it is not UTF-8, a
   ;; bytevector; #f for a property that was built.
   (define-record-type (ical-property %make-ical-property ical-property?)
     (sealed #t)
-    (fields name params value
+    (fields (immutable name %property-name) (immutable params %property-params)
+            (immutable value %property-value)
             (immutable raw %ical-property-raw)
             (immutable line %ical-property-line)
             (immutable problem %ical-property-problem)))
 
   (define-record-type (ical-period %make-ical-period ical-period?)
     (sealed #t)
-    (fields start end))
+    (fields (immutable start %period-start) (immutable end %period-end)))
 
   (define-record-type (ical-time %make-ical-time ical-time?)
     (sealed #t)
-    (fields time utc?))
+    (fields (immutable time %time-time) (immutable utc? %time-utc?)))
 
   (define-record-type (ical-recur %make-ical-recur ical-recur?)
     (sealed #t)
-    (fields frequency until count interval by-second by-minute by-hour by-day by-month-day
-            by-year-day by-week-number by-month by-set-position week-start other))
+    (fields (immutable frequency %recur-frequency) (immutable until %recur-until)
+            (immutable count %recur-count) (immutable interval %recur-interval)
+            (immutable by-second %recur-by-second) (immutable by-minute %recur-by-minute)
+            (immutable by-hour %recur-by-hour) (immutable by-day %recur-by-day)
+            (immutable by-month-day %recur-by-month-day) (immutable by-year-day %recur-by-year-day)
+            (immutable by-week-number %recur-by-week-number) (immutable by-month %recur-by-month)
+            (immutable by-set-position %recur-by-set-position) (immutable week-start %recur-week-start)
+            (immutable other %recur-other)))
 
   (define-record-type (ical-problem %make-ical-problem ical-problem?)
     (sealed #t)
-    (fields line name message))
+    (fields (immutable line %problem-line) (immutable name %problem-name)
+            (immutable message %problem-message)))
+
+  ;; Record accessors check their argument only below optimize-level 3;
+  ;; these check it at every level.
+  (define-syntax define-checked-accessors
+    (syntax-rules ()
+      [(_ predicate (name raw) ...)
+       (begin
+         (define (name x)
+           (unless (predicate x) (assertion-violationf 'name "~s is not of the type" x))
+           (raw x))
+         ...)]))
+
+  (define-checked-accessors ical-component? (ical-component-name %component-name) (ical-component-properties %component-properties) (ical-component-components %component-components))
+
+  (define-checked-accessors ical-property? (ical-property-name %property-name) (ical-property-params %property-params) (ical-property-value %property-value))
+
+  (define-checked-accessors ical-period? (ical-period-start %period-start) (ical-period-end %period-end))
+
+  (define-checked-accessors ical-time? (ical-time-time %time-time) (ical-time-utc? %time-utc?))
+
+  (define-checked-accessors ical-recur? (ical-recur-frequency %recur-frequency) (ical-recur-until %recur-until) (ical-recur-count %recur-count) (ical-recur-interval %recur-interval) (ical-recur-by-second %recur-by-second) (ical-recur-by-minute %recur-by-minute) (ical-recur-by-hour %recur-by-hour) (ical-recur-by-day %recur-by-day) (ical-recur-by-month-day %recur-by-month-day) (ical-recur-by-year-day %recur-by-year-day) (ical-recur-by-week-number %recur-by-week-number) (ical-recur-by-month %recur-by-month) (ical-recur-by-set-position %recur-by-set-position) (ical-recur-week-start %recur-week-start) (ical-recur-other %recur-other))
+
+  (define-checked-accessors ical-problem? (ical-problem-line %problem-line) (ical-problem-name %problem-name) (ical-problem-message %problem-message))
 
   (define-condition-type &ical &error make-ical-error ical-error?)
 

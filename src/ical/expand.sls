@@ -8,9 +8,25 @@
 
   (define-record-type (ical-occurrence make-occurrence ical-occurrence?)
     (sealed #t)
-    (fields component calendar start end recurrence-id tzid
+    (fields (immutable component %component) (immutable calendar %calendar) (immutable start %start)
+            (immutable end %end) (immutable recurrence-id %recurrence-id) (immutable tzid %tzid)
             (immutable seconds occurrence-seconds)
             (immutable end-seconds occurrence-end-seconds)))
+
+  ;; Record accessors check their argument only below optimize-level 3;
+  ;; these check it at every level.
+  (define-syntax define-checked-accessors
+    (syntax-rules ()
+      [(_ (name raw) ...)
+       (begin
+         (define (name x)
+           (unless (ical-occurrence? x) (assertion-violationf 'name "~s is not an occurrence" x))
+           (raw x))
+         ...)]))
+
+  (define-checked-accessors (ical-occurrence-component %component) (ical-occurrence-calendar %calendar)
+    (ical-occurrence-start %start) (ical-occurrence-end %end)
+    (ical-occurrence-recurrence-id %recurrence-id) (ical-occurrence-tzid %tzid))
 
   (define (occurrence<? a b)
     (or (fx< (occurrence-seconds a) (occurrence-seconds b))
