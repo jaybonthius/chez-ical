@@ -161,7 +161,9 @@
   (define (spec-reach spec)
     (if (end-spec-exact? spec)
         (end-spec-seconds spec)
-        (fx+ (fx* 86400 (fx+ (end-spec-days spec) 1)) (end-spec-seconds spec))))
+        ;; A clock change can lengthen days on the calendar by up to a day.
+        (fx+ (fx* 86400 (if (fx= (end-spec-days spec) 0) 0 (fx+ (end-spec-days spec) 1)))
+             (end-spec-seconds spec))))
 
   (define (rule-values component start)
     (fold-right

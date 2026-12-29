@@ -41,9 +41,9 @@
          (or (fx> end (query-from query))
              (and (fx= start end) (fx>= start (query-from query))))))
 
-  ;; A cheap test on wall times, with room for any offset, that keeps zone
+  ;; A cheap test on wall times, with room for any UTC offset, that keeps zone
   ;; conversions for the instances near the span.
-  (define slack 259200)
+  (define slack 93600)
 
   (define (near? query wall reach)
     (and (fx< (fx- wall slack) (query-to query))
@@ -116,16 +116,18 @@
                       (begin (vector-set! items i (vector-ref items least)) (down least))
                       (vector-set! items i x)))))))))
 
-  ;; Source is in wall order, which differs from the order of instants by
-  ;; less than a day, at a clock change. Holding a day back restores it.
-  (define (reordered source)
+  ;; Source is in wall order, which differs from the order of instants only at
+  ;; a clock change, and by no more than it. Margin is that change around an
+  ;; instant, so that nothing is held back elsewhere.
+  (define (reordered margin source)
     (let ([held (make-heap)] [latest #f] [count 0] [done? #f])
       (define (next)
         (let ([first (heap-first held)])
           (cond
             [(and first
                   (or done?
-                      (fx> (fx- latest (occurrence-seconds (entry-occurrence first))) 86400)))
+                      (let ([seconds (occurrence-seconds (entry-occurrence first))])
+                        (fx>= (fx- latest seconds) (margin seconds)))))
              (heap-remove-first! held)
              (entry-occurrence first)]
             [done? #f]
@@ -254,17 +256,26 @@
                           out)))
                   '() (component-all master "RDATE"))])
           (list-stream (list-sort occurrence<? items))))
+      ;; The series' offset at an instant, and the change of it within a day.
+      (define (offset-at seconds)
+        (if (eq? (point-kind start) 'zoned)
+            (zone-offset (point-zone start) seconds)
+            (time-zone-offset (query-viewer query) (make-instant seconds 0))))
+      (define (clock-change seconds)
+        (let ([here (offset-at seconds)])
+          (fxmax (fxabs (fx- (offset-at (fx+ seconds 86400)) here))
+                 (fxabs (fx- here (offset-at (fx- seconds 86400)))))))
       (define (rule-part rule range after before)
         (let* ([delta (if range (range-delta range) 0)]
                [reach (spec-reach (if range (range-spec range) spec))]
-               [low (fx- from (fx+ reach (fx+ delta slack)))]
-               [high (fx+ to (fx- slack delta))]
+               [low (fx- (fx+ from (offset-at from)) (fx+ (clock-change from) (fx+ reach (fx+ delta 1))))]
+               [high (fx+ (fx+ to (offset-at to)) (fx- (fx+ (clock-change to) 1) delta))]
                [next (if rule
                          (rule-walls rule start low high)
                          (let ([items (list (point-wall start))])
                            (lambda ()
                              (and (pair? items) (let ([x (car items)]) (set! items '()) x)))))])
-          (reordered
+          (reordered clock-change
             (lambda ()
               (let loop ()
                 (let ([wall (next)])
